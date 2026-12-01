@@ -137,7 +137,7 @@ chmod +x run.sh
 | Opción | Qué hace |
 | --- | --- |
 | `--dry-run` | Muestra el plan y no cambia nada. |
-| `--yes` | No pide confirmación. |
+| `--yes` | No pide la confirmación de instalación. El prompt opcional del token de GitHub sigue apareciendo si hay terminal; configurá el token antes o usá `--no-github` para evitarlo. |
 | `--no-services` | No instala los servicios systemd; arrancás los lanzadores a mano. |
 | `--no-github` | No instala el GitHub MCP server. |
 | `--uninstall` | Detiene y elimina solo los servicios de usuario; no toca paquetes, REA, romdev ni GitHub MCP. |

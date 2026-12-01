@@ -15,7 +15,7 @@
 #
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.2.2"
+SCRIPT_VERSION="2.2.3"
 REPO_URL="https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL="https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.sh"
 OPENCODE_DESKTOP_RPM="https://opencode.ai/update/api/latest/desktop/opencode/opencode-desktop-linux-x86_64.rpm"
@@ -72,7 +72,7 @@ ${C_BOLD}Usage${C_RESET}
   ./run.sh [options]
 
 ${C_BOLD}Options${C_RESET}
-  -y, --yes         Do not ask for confirmation
+  -y, --yes         Skip the install confirmation (the optional GitHub token prompt stays)
       --dry-run     Print the plan and exit
       --uninstall   Stop and remove the systemd user services only
       --no-services Do not install the systemd user services
@@ -614,7 +614,7 @@ setup_github_mcp() {
   if [ -z "$token" ] && [ -s "$env_file" ]; then
     token="$(sed -n 's/^GITHUB_PERSONAL_ACCESS_TOKEN=//p' "$env_file" | head -n1)"
   fi
-  if [ -z "$token" ] && [ -t 0 ] && [ "$ASSUME_YES" -eq 0 ]; then
+  if [ -z "$token" ] && [ -t 0 ]; then
     github_token_help
     printf 'GitHub token (hidden, Enter to skip): ' >&2
     IFS= read -rs token || token=""

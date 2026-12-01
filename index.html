@@ -916,7 +916,7 @@ chmod +x run.sh
                 <thead><tr><th>Opción</th><th>Qué hace</th></tr></thead>
                 <tbody>
                   <tr><td><code>--dry-run</code></td><td>Muestra el plan y no cambia nada.</td></tr>
-                  <tr><td><code>--yes</code></td><td>No pide confirmación.</td></tr>
+                  <tr><td><code>--yes</code></td><td>No pide la confirmación de instalación. El token de GitHub se sigue pidiendo si falta (salvo que uses <code>--no-github</code>).</td></tr>
                   <tr><td><code>--no-services</code></td><td>No instala los servicios de usuario; arrancás los lanzadores a mano.</td></tr>
                   <tr><td><code>--no-github</code></td><td>No instala el GitHub MCP server.</td></tr>
                   <tr><td><code>--uninstall</code></td><td>Detiene y elimina solo los servicios de usuario; no toca paquetes, REA ni romdev.</td></tr>
@@ -1263,7 +1263,7 @@ chmod +x run.sh
                 <thead><tr><th>Option</th><th>What it does</th></tr></thead>
                 <tbody>
                   <tr><td><code>--dry-run</code></td><td>Prints the plan without changing anything.</td></tr>
-                  <tr><td><code>--yes</code></td><td>Does not ask for confirmation.</td></tr>
+                  <tr><td><code>--yes</code></td><td>Skips the install confirmation. The GitHub token is still requested if missing (unless you use <code>--no-github</code>).</td></tr>
                   <tr><td><code>--no-services</code></td><td>Does not install the user services; you start the launchers manually.</td></tr>
                   <tr><td><code>--no-github</code></td><td>Does not install the GitHub MCP server.</td></tr>
                   <tr><td><code>--uninstall</code></td><td>Stops and removes only the user services; it leaves packages, REA and romdev alone.</td></tr>
