@@ -319,9 +319,13 @@ unset GH_TOKEN
 chmod 600 ~/.config/recomp-guide/github.env
 ```
 
-Creá un token fine-grained en <https://github.com/settings/personal-access-tokens/new> con
-acceso **de solo lectura** a los repositorios que necesites (públicos o los tuyos). No le des
-permisos de escritura: el servidor ya corre en `--read-only`.
+Creá un token fine-grained en <https://github.com/settings/personal-access-tokens/new>:
+
+- **Repository access:** Public repositories (read-only), o Only select repositories.
+- **Permissions (todas Read-only):** Contents, Issues, Pull requests, Metadata.
+- **Todo lo demás:** No access.
+
+No le des permisos de escritura: el servidor ya corre en `--read-only`.
 
 Después volvé a correr `./run.sh` para que agregue la entrada `github` a la configuración de
 OpenCode. Si lo corrés de forma interactiva, el instalador te pide el token con la entrada

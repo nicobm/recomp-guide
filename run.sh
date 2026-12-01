@@ -15,7 +15,7 @@
 #
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.2.0"
+SCRIPT_VERSION="2.2.1"
 REPO_URL="https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL="https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.sh"
 OPENCODE_DESKTOP_RPM="https://opencode.ai/update/api/latest/desktop/opencode/opencode-desktop-linux-x86_64.rpm"
@@ -528,9 +528,25 @@ install_ghidra_tarball() {
   ok "Ghidra installed in /opt/ghidra"
 }
 
+github_token_help() {
+  cat >&2 <<'EOF'
+
+GitHub MCP token (fine-grained, read-only):
+  1. Open https://github.com/settings/personal-access-tokens/new
+  2. Name: recomp-guide-mcp    Expiration: 90 days
+  3. Repository access: "Public repositories (read-only)"
+     or "Only select repositories" with the repos you need.
+  4. Permissions, all Read-only:
+       Contents, Issues, Pull requests, Metadata
+     Everything else: No access.
+  5. Generate the token (github_pat_...) and paste it below.
+     Classic tokens also work, but they include write access.
+
+EOF
+}
+
 setup_github_mcp() {
   [ "$INSTALL_GITHUB" -eq 1 ] || return 0
-
   local bin="$HOME/.local/bin/github-mcp-server"
   local launcher="$HOME/.local/bin/recomp-start-github"
   local env_file="$HOME/.config/recomp-guide/github.env"
@@ -599,18 +615,25 @@ setup_github_mcp() {
     token="$(sed -n 's/^GITHUB_PERSONAL_ACCESS_TOKEN=//p' "$env_file" | head -n1)"
   fi
   if [ -z "$token" ] && [ -t 0 ] && [ "$ASSUME_YES" -eq 0 ]; then
-    printf 'GitHub personal access token (optional, hidden, Enter to skip): ' >&2
+    github_token_help
+    printf 'GitHub token (hidden, Enter to skip): ' >&2
     IFS= read -rs token || token=""
     printf '\n' >&2
   fi
 
   if [ -n "$token" ]; then
+    case "$token" in
+      github_pat_*) ok "Fine-grained token detected" ;;
+      ghp_*) warn "Classic token detected: it includes write access; prefer a fine-grained read-only token." ;;
+    esac
     ( umask 077; printf 'GITHUB_PERSONAL_ACCESS_TOKEN=%s\n' "$token" > "$env_file" )
     chmod 600 "$env_file"
     ok "GitHub token stored in $env_file"
   else
     warn "No GitHub token configured; github MCP will not be added to OpenCode."
-    warn "  Create $env_file with GITHUB_PERSONAL_ACCESS_TOKEN=ghp_... and chmod 600"
+    warn "  Fine-grained, read-only: Contents, Issues, Pull requests, Metadata."
+    warn "  https://github.com/settings/personal-access-tokens/new"
+    warn "  Then re-run ./run.sh, or write $env_file and chmod 600."
   fi
   unset token
 
