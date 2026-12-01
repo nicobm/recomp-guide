@@ -137,6 +137,7 @@ chmod +x run.sh
 | `--dry-run` | Muestra el plan y no cambia nada. |
 | `--yes` | No pide confirmación. |
 | `--no-services` | No instala los servicios systemd; arrancás los lanzadores a mano. |
+| `--uninstall` | Detiene y elimina solo los servicios de usuario; no toca paquetes, REA ni romdev. |
 | `--with-cli` | Además de la GUI, instala el CLI de OpenCode. |
 
 **Qué instala y configura:**
@@ -324,6 +325,12 @@ systemctl --user daemon-reload
 systemctl --user enable --now recomp-mcp.service recomp-romdev.service
 ```
 
+Para detenerlos y quitar las unidades sin desinstalar paquetes ni herramientas:
+
+```bash
+./run.sh --uninstall
+```
+
 ---
 
 ### 7. Verificación
@@ -460,6 +467,7 @@ durante la instalación, en tu terminal; el agente nunca la ve.
 | Actualizar REA | `npm update -g rea-agents` |
 | Actualizar romdev | `npm-24 update -g romdevtools` |
 | Reparar todo | `./run.sh` |
+| Quitar los servicios | `./run.sh --uninstall` |
 
 Después de actualizar, reiniciá los servicios y recargá OpenCode:
 

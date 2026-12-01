@@ -15,7 +15,7 @@
 #
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.0.0"
+SCRIPT_VERSION="2.1.0"
 REPO_URL="https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL="https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.sh"
 OPENCODE_DESKTOP_RPM="https://opencode.ai/update/api/latest/desktop/opencode/opencode-desktop-linux-x86_64.rpm"
@@ -27,6 +27,7 @@ MCP_ROMDEV_URL="http://127.0.0.1:7331/mcp"
 ASSUME_YES=0
 DRY_RUN=0
 INSTALL_SERVICES=1
+UNINSTALL=0
 WITH_CLI=0
 MCP_VERIFY_FAILED=0
 
@@ -70,6 +71,7 @@ ${C_BOLD}Usage${C_RESET}
 ${C_BOLD}Options${C_RESET}
   -y, --yes         Do not ask for confirmation
       --dry-run     Print the plan and exit
+      --uninstall   Stop and remove the systemd user services only
       --no-services Do not install the systemd user services
       --with-cli    Also install the OpenCode terminal CLI
   -h, --help        Show this help
@@ -86,6 +88,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     -y|--yes) ASSUME_YES=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
+    --uninstall) UNINSTALL=1; shift ;;
     --no-services) INSTALL_SERVICES=0; shift ;;
     --with-cli) WITH_CLI=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -306,6 +309,34 @@ EOF
       warn "Could not enable the services automatically. Run:"
       warn "  systemctl --user enable --now recomp-mcp.service recomp-romdev.service"
     fi
+  fi
+}
+
+uninstall_services() {
+  local unit_dir="$HOME/.config/systemd/user"
+  local units=(recomp-mcp.service recomp-romdev.service)
+  local unit found=0
+
+  if have systemctl; then
+    systemctl --user disable --now "${units[@]}" 2>/dev/null || true
+  fi
+
+  for unit in "${units[@]}"; do
+    if [ -f "$unit_dir/$unit" ]; then
+      rm -f "$unit_dir/$unit"
+      ok "removed $unit"
+      found=1
+    fi
+    rm -f "$unit_dir/default.target.wants/$unit" 2>/dev/null || true
+  done
+
+  if [ "$found" -eq 0 ]; then
+    warn "No recomp-guide service units found in $unit_dir"
+  fi
+
+  if have systemctl; then
+    systemctl --user daemon-reload 2>/dev/null || true
+    systemctl --user reset-failed 2>/dev/null || true
   fi
 }
 
@@ -636,6 +667,29 @@ exec > >(tee -a "$LOG_FILE") 2>&1
 
 say_common
 echo -e "  Repo:      ${REPO_URL}\n"
+
+if [ "$UNINSTALL" -eq 1 ]; then
+  if [ "$DRY_RUN" -eq 1 ]; then
+    log "Uninstall plan (services only)"
+    for unit in recomp-mcp.service recomp-romdev.service; do
+      if [ -f "$HOME/.config/systemd/user/$unit" ]; then
+        printf '  remove %s\n' "$unit"
+      else
+        printf '  missing %s\n' "$unit"
+      fi
+    done
+    echo
+    dim "Dry run: nothing was changed."
+    exit 0
+  fi
+
+  confirm "Stop and remove the recomp-guide user services?" || {
+    log "Cancelled."
+    exit 0
+  }
+  uninstall_services
+  exit 0
+fi
 
 if [ "$DRY_RUN" -eq 1 ]; then
   cat <<EOF

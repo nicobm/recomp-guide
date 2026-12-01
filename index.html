@@ -916,6 +916,7 @@ chmod +x run.sh
                   <tr><td><code>--dry-run</code></td><td>Muestra el plan y no cambia nada.</td></tr>
                   <tr><td><code>--yes</code></td><td>No pide confirmación.</td></tr>
                   <tr><td><code>--no-services</code></td><td>No instala los servicios de usuario; arrancás los lanzadores a mano.</td></tr>
+                  <tr><td><code>--uninstall</code></td><td>Detiene y elimina solo los servicios de usuario; no toca paquetes, REA ni romdev.</td></tr>
                   <tr><td><code>--with-cli</code></td><td>Además de la GUI, instala el CLI de OpenCode.</td></tr>
                 </tbody>
               </table>
@@ -1116,7 +1117,7 @@ WantedBy=default.target</code></pre>
             <p>Creá un archivo equivalente para <code>recomp-romdev.service</code> con <code>ExecStart=%h/.local/bin/recomp-start-romdev</code>, y luego:</p>
             <pre><code class="language-bash">systemctl --user daemon-reload
 systemctl --user enable --now recomp-mcp.service recomp-romdev.service</code></pre>
-            <p class="mini-note">Si preferís no usar systemd, pasá <code>--no-services</code> y arrancá los lanzadores a mano.</p>
+            <p class="mini-note">Si preferís no usar systemd, pasá <code>--no-services</code> y arrancá los lanzadores a mano. Para quitar los servicios sin desinstalar nada: <code>./run.sh --uninstall</code>.</p>
 
             <h2>Seguridad</h2>
             <ol>
@@ -1239,6 +1240,7 @@ chmod +x run.sh
                   <tr><td><code>--dry-run</code></td><td>Prints the plan without changing anything.</td></tr>
                   <tr><td><code>--yes</code></td><td>Does not ask for confirmation.</td></tr>
                   <tr><td><code>--no-services</code></td><td>Does not install the user services; you start the launchers manually.</td></tr>
+                  <tr><td><code>--uninstall</code></td><td>Stops and removes only the user services; it leaves packages, REA and romdev alone.</td></tr>
                   <tr><td><code>--with-cli</code></td><td>Installs the OpenCode CLI in addition to the GUI.</td></tr>
                 </tbody>
               </table>
@@ -1439,7 +1441,7 @@ WantedBy=default.target</code></pre>
             <p>Create an equivalent file for <code>recomp-romdev.service</code> with <code>ExecStart=%h/.local/bin/recomp-start-romdev</code>, then:</p>
             <pre><code class="language-bash">systemctl --user daemon-reload
 systemctl --user enable --now recomp-mcp.service recomp-romdev.service</code></pre>
-            <p class="mini-note">If you prefer not to use systemd, pass <code>--no-services</code> and start the launchers manually.</p>
+            <p class="mini-note">If you prefer not to use systemd, pass <code>--no-services</code> and start the launchers manually. To remove the services without uninstalling anything: <code>./run.sh --uninstall</code>.</p>
 
             <h2>Security</h2>
             <ol>
