@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#070b10">
-  <meta name="description" content="Guía bilingüe para montar OpenCode + Ghidra + REA + romdev en Fedora Workstation dentro de una VM de GNOME Boxes: paquetes nativos, COPR, MCP, ingeniería inversa y recompilación.">
-  <meta property="og:title" content="OpenCode + Ghidra + REA + romdev">
-  <meta property="og:description" content="OpenCode + Ghidra + REA + romdev en Fedora Workstation, nativo y dentro de una VM de GNOME Boxes.">
+  <meta name="description" content="Guía bilingüe para montar OpenCode + MCPs (Ghidra/REA, romdev y GitHub) en Fedora Workstation dentro de una VM de GNOME Boxes: paquetes nativos, COPR, MCP, ingeniería inversa y recompilación.">
+  <meta property="og:title" content="OpenCode + MCPs">
+  <meta property="og:description" content="OpenCode + MCPs para ingeniería inversa y recompilación en Fedora Workstation, nativo y dentro de una VM de GNOME Boxes.">
   <meta property="og:type" content="website">
-  <title>OpenCode + Ghidra + REA + romdev · Fedora Workstation</title>
+  <title>OpenCode + MCPs · Fedora Workstation</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b0f14'/%3E%3Cpath d='M18 44V20h13c7 0 11 3.6 11 9.2 0 4.2-2.3 7.1-6.2 8.3L44 44h-8.4l-6.7-6H26v6h-8Zm8-12h5c2.5 0 4-1.1 4-3.1S33.5 26 31 26h-5v6Z' fill='%234ade80'/%3E%3C/svg%3E">
   <script>
     (function () {
@@ -789,7 +789,7 @@
       <a class="brand" href="#">
         <span class="mark">R</span>
         <span class="label" data-es="recomp-guide" data-en="recomp-guide">recomp-guide</span>
-        <small>OpenCode · Ghidra · REA · romdev</small>
+        <small>OpenCode · MCPs</small>
       </a>
       <div class="top-actions">
         <div class="lang-switch" role="group" aria-label="Idioma" data-es-aria="Idioma" data-en-aria="Language">
@@ -841,8 +841,8 @@
     <main>
       <section class="hero" aria-labelledby="heroTitle">
         <div class="eyebrow" data-es="Ingeniería inversa · ROMs · recompilación" data-en="Reverse engineering · ROMs · recompilation">Ingeniería inversa · ROMs · recompilación</div>
-        <h1 id="heroTitle">OpenCode + Ghidra + <span class="grad">REA + romdev</span></h1>
-        <p data-es="Una sola ruta, todo nativo: Fedora Workstation dentro de una VM de GNOME Boxes, con OpenCode Desktop, Ghidra desde COPR y los servidores MCP corriendo como servicios de usuario. El resultado: dos servidores MCP y un agente con acceso real a tus binarios y ROMs." data-en="One path, fully native: Fedora Workstation inside a GNOME Boxes VM, with OpenCode Desktop, Ghidra from COPR and the MCP servers running as user services. The result: two MCP servers and an agent with real access to your binaries and ROMs.">Una sola ruta, todo nativo: Fedora Workstation dentro de una VM de GNOME Boxes, con OpenCode Desktop, Ghidra desde COPR y los servidores MCP corriendo como servicios de usuario. El resultado: dos servidores MCP y un agente con acceso real a tus binarios y ROMs.</p>
+        <h1 id="heroTitle">OpenCode + <span class="grad">MCPs</span></h1>
+        <p data-es="Una sola ruta, todo nativo: Fedora Workstation dentro de una VM de GNOME Boxes, con OpenCode Desktop y tres servidores MCP: Ghidra/REA, romdev y GitHub. El resultado: un agente con acceso real a tus binarios, ROMs y repositorios." data-en="One path, fully native: Fedora Workstation inside a GNOME Boxes VM, with OpenCode Desktop and three MCP servers: Ghidra/REA, romdev and GitHub. The result: an agent with real access to your binaries, ROMs and repositories.">Una sola ruta, todo nativo: Fedora Workstation dentro de una VM de GNOME Boxes, con OpenCode Desktop y tres servidores MCP: Ghidra/REA, romdev y GitHub. El resultado: un agente con acceso real a tus binarios, ROMs y repositorios.</p>
         <div class="chips">
           <span class="chip">Fedora Workstation</span>
           <span class="chip">GNOME Boxes VM</span>
@@ -1632,8 +1632,8 @@ curl -s http://127.0.0.1:7331/healthz
           copied: 'Copiado',
           error: 'Error',
           link: 'Enlazar a esta sección',
-          title: 'OpenCode + Ghidra + REA + romdev · Fedora Workstation',
-          desc: 'Guía bilingüe para montar OpenCode + Ghidra + REA + romdev en Fedora Workstation (VM de GNOME Boxes): paquetes nativos, COPR, MCP, ingeniería inversa y recompilación.'
+          title: 'OpenCode + MCPs · Fedora Workstation',
+          desc: 'Guía bilingüe para montar OpenCode + MCPs (Ghidra/REA, romdev y GitHub) en Fedora Workstation (VM de GNOME Boxes): paquetes nativos, COPR, MCP, ingeniería inversa y recompilación.'
         },
         en: {
           sections: function (n) { return n + ' sections'; },
@@ -1644,8 +1644,8 @@ curl -s http://127.0.0.1:7331/healthz
           copied: 'Copied',
           error: 'Error',
           link: 'Link to this section',
-          title: 'OpenCode + Ghidra + REA + romdev · Fedora Workstation',
-          desc: 'Bilingual guide to set up OpenCode + Ghidra + REA + romdev on Fedora Workstation inside a GNOME Boxes VM: native packages, COPR, MCP, reverse engineering and recompilation.'
+          title: 'OpenCode + MCPs · Fedora Workstation',
+          desc: 'Bilingual guide to set up OpenCode + MCPs (Ghidra/REA, romdev and GitHub) on Fedora Workstation inside a GNOME Boxes VM: native packages, COPR, MCP, reverse engineering and recompilation.'
         }
       };
 

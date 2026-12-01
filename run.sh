@@ -15,7 +15,7 @@
 #
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.3.0"
+SCRIPT_VERSION="2.3.1"
 REPO_URL="https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL="https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.sh"
 OPENCODE_DESKTOP_RPM="https://opencode.ai/update/api/latest/desktop/opencode/opencode-desktop-linux-x86_64.rpm"
@@ -68,7 +68,7 @@ usage() {
   cat <<EOF
 ${C_BOLD}recomp-guide installer v${SCRIPT_VERSION}${C_RESET}
 
-Installs OpenCode Desktop, Ghidra, REA, mcp-proxy and romdevtools on Fedora Workstation.
+Installs OpenCode Desktop and the Ghidra/REA, romdev and GitHub MCP servers on Fedora Workstation.
 
 ${C_BOLD}Usage${C_RESET}
   ./run.sh [options]

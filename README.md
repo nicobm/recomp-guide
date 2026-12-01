@@ -1,9 +1,11 @@
-# OpenCode + Ghidra + REA + romdev en Fedora Workstation
+# OpenCode + MCPs en Fedora Workstation
+
+Ghidra/REA, romdev y GitHub como servidores MCP, todo nativo dentro de una VM de GNOME Boxes.
 
 Guía para montar un entorno de ingeniería inversa y recompilación **todo nativo** en
 **Fedora Workstation**, pensado para correr dentro de una VM de **GNOME Boxes**: OpenCode
-Desktop como agente, Ghidra para binarios nativos, REA como puente MCP y romdevtools para
-ROMs, emuladores y recompilación.
+Desktop como agente, Ghidra/REA para binarios nativos, romdevtools para ROMs, emuladores y
+recompilación, y el GitHub MCP para buscar en repos de descompilación.
 
 Nada de capas intermedias: todo vive en tu `$HOME` o en paquetes del sistema, habla por
 `127.0.0.1` y corre como tu usuario.
