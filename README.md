@@ -322,11 +322,19 @@ unset GH_TOKEN
 chmod 600 ~/.config/recomp-guide/github.env
 ```
 
-Creá un token fine-grained en <https://github.com/settings/personal-access-tokens/new>:
+La forma más rápida es abrir la URL con los permisos ya precargados:
 
-- **Repository access:** Public repositories (read-only), o Only select repositories.
-- **Repository permissions (todas Read-only):** Contents, Issues, Pull requests, Metadata.
-- **Account permissions:** No access (dejá todo sin marcar).
+```text
+https://github.com/settings/personal-access-tokens/new?name=recomp-guide-mcp&description=Read-only+GitHub+MCP&expires_in=90&contents=read&issues=read&pull_requests=read
+```
+
+Elegí **Public repositories (read-only)** (o **Only select repositories**), verificá que
+**Contents**, **Issues** y **Pull requests** estén en **Read-only** (Metadata se agrega solo)
+y generá el token.
+
+Si usás el formulario a mano, el botón **+ Add permissions** abre las categorías: elegí
+**Repository permissions** (no **Account**) y agregá Contents, Issues y Pull requests en
+**Read-only**. En **Account permissions** dejá todo en **No access**.
 
 No le des permisos de escritura: el servidor ya corre en `--read-only`.
 
