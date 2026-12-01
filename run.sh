@@ -706,12 +706,14 @@ install_workstation() {
   if uv tool list 2>/dev/null | grep -q '^mcp-proxy'; then
     uv tool upgrade mcp-proxy || warn "mcp-proxy upgrade failed"
   else
-    uv tool install mcp-proxy
+    uv tool install mcp-proxy || warn "mcp-proxy installation failed; retry when the network is back"
   fi
 
   log "Installing REA"
   npm config set prefix "$HOME/.npm-global"
-  npm install --global rea-agents
+  if ! npm install --global rea-agents; then
+    warn "npm install rea-agents failed; keeping the existing installation"
+  fi
 
   if [ -x "$HOME/.npm-global/bin/rea" ]; then
     log "Installing the REA agent skill"
@@ -724,24 +726,30 @@ install_workstation() {
   if have npm-24; then
     npm_allow_scripts npm-24
     npm-24 config set prefix "$HOME/.npm-global"
-    npm-24 install --global romdevtools
+    if ! npm-24 install --global romdevtools; then
+      warn "npm install romdevtools failed; keeping the existing installation"
+    fi
     node24="/usr/bin/node-24"
   elif have node && [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 24 ]; then
     npm_allow_scripts npm
     npm config set prefix "$HOME/.npm-global"
-    npm install --global romdevtools
+    if ! npm install --global romdevtools; then
+      warn "npm install romdevtools failed; keeping the existing installation"
+    fi
     node24="$(command -v node)"
   else
     warn "Node 24 is required for romdevtools and was not found."
   fi
 
-  if [ -n "$node24" ]; then
+  if [ -n "$node24" ] && [ -f "$HOME/.npm-global/lib/node_modules/romdevtools/src/mcp/server.js" ]; then
     cat > "$HOME/.local/bin/romdev-server" <<EOF
 #!/bin/sh
 exec "$node24" "\$HOME/.npm-global/lib/node_modules/romdevtools/src/mcp/server.js" "\$@"
 EOF
     chmod +x "$HOME/.local/bin/romdev-server"
     ok "romdev-server launcher created with $node24"
+  else
+    warn "romdev-server launcher not created: romdevtools is missing"
   fi
 
   setup_github_mcp
