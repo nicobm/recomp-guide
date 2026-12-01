@@ -2115,6 +2115,14 @@ curl -s http://127.0.0.1:7331/healthz
         else if (themeMedia.addListener) themeMedia.addListener(onSystemThemeChange);
       }
 
+      function refreshAutoTheme() {
+        if (themeMode === 'auto') applyTheme(systemTheme(), false);
+      }
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) refreshAutoTheme();
+      });
+      window.addEventListener('focus', refreshAutoTheme);
+
       applyThemeMode(storedThemeMode() || themeMode, false);
 
       /* ---------- Language and edition ---------- */
