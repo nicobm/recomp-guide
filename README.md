@@ -431,8 +431,12 @@ durante la instalación, en tu terminal; el agente nunca la ve.
 | Lanzar Ghidra headless | No | REA, como tu usuario |
 | Leer, escribir y analizar archivos | No | Tu usuario |
 
-- **No hay toolbox.** En Workstation todo es nativo: OpenCode no “entra” a un contenedor; habla
-  por HTTP con dos procesos que corren en tu sesión y con tu usuario.
+- **No hay toolbox en este flujo.** En Workstation todo es nativo: OpenCode no “entra” a un
+  contenedor; habla por HTTP con dos procesos que corren en tu sesión y con tu usuario.
+- **`toolbox` está instalado y el agente podría invocarlo.** Es Podman rootless: puede crear un
+  contenedor y tener root *dentro* de él, pero ese root está mapeado a tu UID y no puede tocar
+  `/etc`, instalar paquetes del host ni reiniciar servicios del sistema sin tu contraseña de
+  sudo. No forma parte de este flujo y no agrega privilegios sobre los que ya tiene tu usuario.
 - **Servicios de usuario, no del sistema.** Las unidades viven en `~/.config/systemd/user/`; no
   hay daemon root ni `sudo systemctl`.
 - **`run.sh` no guarda tu contraseña.** Solo llama a `sudo dnf` durante la instalación y no toca

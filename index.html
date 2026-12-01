@@ -1141,7 +1141,8 @@ systemctl --user enable --now recomp-mcp.service recomp-romdev.service</code></p
               </table>
             </div>
             <ul>
-              <li><strong>No hay toolbox.</strong> En Workstation todo es nativo: OpenCode no “entra” a un contenedor, habla por HTTP con dos procesos que corren en tu misma sesión y con tu mismo usuario.</li>
+              <li><strong>No hay toolbox en este flujo.</strong> En Workstation todo es nativo: OpenCode no “entra” a un contenedor, habla por HTTP con dos procesos que corren en tu misma sesión y con tu mismo usuario.</li>
+              <li><strong><code>toolbox</code> está instalado y el agente podría invocarlo.</strong> Es Podman rootless: puede crear un contenedor y tener root <em>dentro</em> de él, pero ese root está mapeado a tu UID y no puede tocar <code>/etc</code>, instalar paquetes del host ni reiniciar servicios del sistema sin tu contraseña de sudo. No forma parte de este flujo y no agrega privilegios sobre los que ya tiene tu usuario.</li>
               <li><strong>Servicios de usuario, no del sistema.</strong> Las unidades viven en <code>~/.config/systemd/user/</code>; no hay daemon root ni <code>sudo systemctl</code>.</li>
               <li><strong><code>run.sh</code> no guarda tu contraseña.</strong> Solo llama a <code>sudo dnf</code> durante la instalación y no toca <code>/etc/sudoers</code>.</li>
               <li><strong>OpenCode sí puede todo lo que podés vos sin contraseña:</strong> leer y escribir tu <code>$HOME</code>, ejecutar comandos y abrir conexiones. Por eso la VM es el límite real, no el prompt de sudo.</li>
@@ -1462,7 +1463,8 @@ systemctl --user enable --now recomp-mcp.service recomp-romdev.service</code></p
               </table>
             </div>
             <ul>
-              <li><strong>There is no toolbox.</strong> On Workstation everything is native: OpenCode does not “enter” a container; it talks over HTTP to two processes running in your session and as your user.</li>
+              <li><strong>There is no toolbox in this flow.</strong> On Workstation everything is native: OpenCode does not “enter” a container; it talks over HTTP to two processes running in your session and as your user.</li>
+              <li><strong><code>toolbox</code> is installed and the agent could invoke it.</strong> It is rootless Podman: it can create a container and get root <em>inside</em> it, but that root maps to your UID and cannot touch <code>/etc</code>, install host packages or restart system services without your sudo password. It is not part of this flow and grants no privileges beyond what your user already has.</li>
               <li><strong>User services, not system services.</strong> The units live in <code>~/.config/systemd/user/</code>; there is no root daemon and no <code>sudo systemctl</code>.</li>
               <li><strong><code>run.sh</code> does not store your password.</strong> It only calls <code>sudo dnf</code> during installation and never touches <code>/etc/sudoers</code>.</li>
               <li><strong>OpenCode can do everything you can do without a password:</strong> read and write your <code>$HOME</code>, run commands and open connections. That is why the VM is the real boundary, not the sudo prompt.</li>
