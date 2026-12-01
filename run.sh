@@ -15,7 +15,7 @@
 #
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.2.3"
+SCRIPT_VERSION="2.2.4"
 REPO_URL="https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL="https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.sh"
 OPENCODE_DESKTOP_RPM="https://opencode.ai/update/api/latest/desktop/opencode/opencode-desktop-linux-x86_64.rpm"
@@ -143,13 +143,23 @@ confirm() {
   if [ ! -t 0 ]; then
     die "Non-interactive shell. Re-run with --yes."
   fi
-  printf '%s%s%s [y/N] ' "$C_BOLD" "$1" "$C_RESET"
+  local default="${2:-n}"
   local answer
-  read -r answer
-  case "$answer" in
-    y|Y|yes|YES) return 0 ;;
-    *) return 1 ;;
-  esac
+  if [ "$default" = "y" ]; then
+    printf '%s%s%s [Y/n] ' "$C_BOLD" "$1" "$C_RESET"
+    read -r answer
+    case "$answer" in
+      ""|y|Y|yes|YES) return 0 ;;
+      *) return 1 ;;
+    esac
+  else
+    printf '%s%s%s [y/N] ' "$C_BOLD" "$1" "$C_RESET"
+    read -r answer
+    case "$answer" in
+      y|Y|yes|YES) return 0 ;;
+      *) return 1 ;;
+    esac
+  fi
 }
 
 pkg_available() {
@@ -879,7 +889,7 @@ EOF
 fi
 
 if [ "$ASSUME_YES" -eq 0 ]; then
-  confirm "Install and configure the Fedora Workstation environment?" || {
+  confirm "Install and configure the Fedora Workstation environment?" y || {
     log "Cancelled."
     exit 0
   }

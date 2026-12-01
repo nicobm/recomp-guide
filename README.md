@@ -134,6 +134,8 @@ chmod +x run.sh
 ./run.sh
 ```
 
+El instalador pregunta `Install and configure... [Y/n]`: **Enter acepta** y sigue; `n` cancela. Para no preguntar nada, usá `./run.sh --yes`.
+
 | Opción | Qué hace |
 | --- | --- |
 | `--dry-run` | Muestra el plan y no cambia nada. |
