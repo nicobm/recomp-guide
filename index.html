@@ -922,6 +922,7 @@ chmod +x run.sh
                   <tr><td><code>--no-services</code></td><td>No instala los servicios de usuario; arrancás los lanzadores a mano.</td></tr>
                   <tr><td><code>--no-github</code></td><td>No instala el GitHub MCP server.</td></tr>
                   <tr><td><code>--uninstall</code></td><td>Detiene y elimina solo los servicios de usuario; no toca paquetes, REA ni romdev.</td></tr>
+                  <tr><td><code>--token-reset</code></td><td>Borra el token de GitHub guardado y la entrada <code>github</code> de OpenCode.</td></tr>
                   <tr><td><code>--with-cli</code></td><td>Además de la GUI, instala el CLI de OpenCode.</td></tr>
                 </tbody>
               </table>
@@ -1145,6 +1146,7 @@ WantedBy=default.target</code></pre>
             <pre><code class="language-bash">systemctl --user daemon-reload
 systemctl --user enable --now recomp-mcp.service recomp-romdev.service</code></pre>
             <p class="mini-note">Si preferís no usar systemd, pasá <code>--no-services</code> y arrancá los lanzadores a mano. Para quitar los servicios sin desinstalar nada: <code>./run.sh --uninstall</code>.</p>
+            <p class="mini-note">Para borrar el token de GitHub guardado y su entrada en OpenCode: <code>./run.sh --token-reset</code>. No revoca el token en GitHub; borralo también en <a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener noreferrer">GitHub → Personal access tokens</a>.</p>
 
             <h2>Seguridad</h2>
             <ol>
@@ -1274,6 +1276,7 @@ chmod +x run.sh
                   <tr><td><code>--no-services</code></td><td>Does not install the user services; you start the launchers manually.</td></tr>
                   <tr><td><code>--no-github</code></td><td>Does not install the GitHub MCP server.</td></tr>
                   <tr><td><code>--uninstall</code></td><td>Stops and removes only the user services; it leaves packages, REA and romdev alone.</td></tr>
+                  <tr><td><code>--token-reset</code></td><td>Removes the stored GitHub token and the <code>github</code> entry from OpenCode.</td></tr>
                   <tr><td><code>--with-cli</code></td><td>Installs the OpenCode CLI in addition to the GUI.</td></tr>
                 </tbody>
               </table>
@@ -1497,6 +1500,7 @@ WantedBy=default.target</code></pre>
             <pre><code class="language-bash">systemctl --user daemon-reload
 systemctl --user enable --now recomp-mcp.service recomp-romdev.service</code></pre>
             <p class="mini-note">If you prefer not to use systemd, pass <code>--no-services</code> and start the launchers manually. To remove the services without uninstalling anything: <code>./run.sh --uninstall</code>.</p>
+            <p class="mini-note">To remove the stored GitHub token and its OpenCode entry: <code>./run.sh --token-reset</code>. It does not revoke the token on GitHub; delete it there too under <a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener noreferrer">Personal access tokens</a>.</p>
 
             <h2>Security</h2>
             <ol>

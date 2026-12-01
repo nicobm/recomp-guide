@@ -15,7 +15,7 @@
 #
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.2.12"
+SCRIPT_VERSION="2.3.0"
 REPO_URL="https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL="https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.sh"
 OPENCODE_DESKTOP_RPM="https://opencode.ai/update/api/latest/desktop/opencode/opencode-desktop-linux-x86_64.rpm"
@@ -31,6 +31,7 @@ CONFIRM_INSTALL=0
 DRY_RUN=0
 INSTALL_SERVICES=1
 UNINSTALL=0
+TOKEN_RESET=0
 INSTALL_GITHUB=1
 WITH_CLI=0
 MCP_VERIFY_FAILED=0
@@ -77,6 +78,7 @@ ${C_BOLD}Options${C_RESET}
       --confirm     Ask before installing (default: no prompt)
       --dry-run     Print the plan and exit
       --uninstall   Stop and remove the systemd user services only
+      --token-reset Remove the stored GitHub token and its OpenCode entry
       --no-services Do not install the systemd user services
       --no-github   Do not install the GitHub MCP server
       --with-cli    Also install the OpenCode terminal CLI
@@ -96,6 +98,7 @@ while [ $# -gt 0 ]; do
     --confirm) CONFIRM_INSTALL=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
+    --token-reset) TOKEN_RESET=1; shift ;;
     --no-services) INSTALL_SERVICES=0; shift ;;
     --no-github) INSTALL_GITHUB=0; shift ;;
     --with-cli) WITH_CLI=1; shift ;;
@@ -376,6 +379,65 @@ uninstall_services() {
     systemctl --user daemon-reload 2>/dev/null || true
     systemctl --user reset-failed 2>/dev/null || true
   fi
+}
+
+reset_github_token() {
+  local env_file="$HOME/.config/recomp-guide/github.env"
+  local config_path="$HOME/.config/opencode/opencode.json"
+
+  if [ -f "$env_file" ]; then
+    rm -f "$env_file"
+    ok "removed $env_file"
+  else
+    warn "No stored token at $env_file"
+  fi
+
+  if [ -f "$config_path" ]; then
+    if python3 - "$config_path" <<'PY'
+import json
+import os
+import sys
+import tempfile
+
+path = sys.argv[1]
+try:
+    with open(path, "r", encoding="utf-8") as handle:
+        data = json.load(handle)
+except Exception as exc:
+    print("warning: could not parse %s: %s" % (path, exc), file=sys.stderr)
+    raise SystemExit(1)
+
+servers = data.get("mcp", {}).get("servers") if isinstance(data, dict) else None
+if not isinstance(servers, dict) or "github" not in servers:
+    print("github entry not present in %s" % path)
+    raise SystemExit(0)
+
+del servers["github"]
+directory = os.path.dirname(os.path.abspath(path))
+fd, temporary = tempfile.mkstemp(prefix=".opencode-", suffix=".json", dir=directory)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, indent=2, ensure_ascii=False)
+        handle.write("\n")
+    os.replace(temporary, path)
+finally:
+    if os.path.exists(temporary):
+        os.unlink(temporary)
+print("removed github entry from %s" % path)
+PY
+    then
+      :
+    else
+      warn "Could not update $config_path"
+    fi
+  else
+    warn "No OpenCode config at $config_path"
+  fi
+
+  warn "Restart OpenCode (or run /reload) to drop the running GitHub MCP."
+  warn "To set a new token, run ./run.sh again."
+  warn "This does not revoke the token on GitHub; delete it there if needed:"
+  warn "  https://github.com/settings/personal-access-tokens"
 }
 
 write_doctor() {
@@ -874,6 +936,28 @@ if [ "$UNINSTALL" -eq 1 ]; then
     exit 0
   }
   uninstall_services
+  exit 0
+fi
+
+if [ "$TOKEN_RESET" -eq 1 ]; then
+  if [ "$DRY_RUN" -eq 1 ]; then
+    log "Token reset plan"
+    if [ -f "$HOME/.config/recomp-guide/github.env" ]; then
+      printf '  remove %s\n' "$HOME/.config/recomp-guide/github.env"
+    else
+      printf '  missing %s\n' "$HOME/.config/recomp-guide/github.env"
+    fi
+    printf '  remove github entry from %s\n' "$HOME/.config/opencode/opencode.json"
+    echo
+    dim "Dry run: nothing was changed."
+    exit 0
+  fi
+
+  confirm "Remove the stored GitHub token and its OpenCode entry?" || {
+    log "Cancelled."
+    exit 0
+  }
+  reset_github_token
   exit 0
 fi
 

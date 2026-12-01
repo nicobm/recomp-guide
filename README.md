@@ -144,6 +144,7 @@ Por defecto **no pregunta nada** y arranca. Si querés que confirme antes, usá 
 | `--no-services` | No instala los servicios systemd; arrancás los lanzadores a mano. |
 | `--no-github` | No instala el GitHub MCP server. |
 | `--uninstall` | Detiene y elimina solo los servicios de usuario; no toca paquetes, REA, romdev ni GitHub MCP. |
+| `--token-reset` | Borra el token de GitHub guardado y la entrada `github` de OpenCode. No borra el binario. |
 | `--with-cli` | Además de la GUI, instala el CLI de OpenCode. |
 
 **Qué instala y configura:**
@@ -349,7 +350,13 @@ No le des permisos de escritura: el servidor ya corre en `--read-only`.
 Después volvé a correr `./run.sh` para que agregue la entrada `github` a la configuración de
 OpenCode. Si lo corrés de forma interactiva, el instalador te pide el token con la entrada
 oculta: **no se ve nada al pegar**, y después de Enter confirma cuántos caracteres capturó.
-Verificá con `/mcp`: debe aparecer `github` conectado. `recomp-doctor` muestra
+Verificá con `/mcp`: debe aparecer `github` conectado.
+
+Para borrar el token guardado y la entrada `github` de OpenCode: `./run.sh --token-reset`.
+Pide confirmación; con `--yes` no pregunta. No borra el binario ni el lanzador, así que podés
+volver a correr `./run.sh` para cargar otro token. Después, reiniciá OpenCode o hacé `/reload`.
+Esto **no revoca** el token en GitHub: si querés invalidarlo, borralo en
+<https://github.com/settings/personal-access-tokens>. `recomp-doctor` muestra
 `github-mcp: ready` y `github tok: configured`.
 
 Si no querés el servidor, usá `./run.sh --no-github`.
@@ -536,6 +543,7 @@ durante la instalación, en tu terminal; el agente nunca la ve.
 | Actualizar romdev | `npm-24 update -g romdevtools` |
 | Reparar todo | `./run.sh` |
 | Quitar los servicios | `./run.sh --uninstall` |
+| Quitar el token de GitHub | `./run.sh --token-reset` |
 | Actualizar GitHub MCP | Borrá `~/.local/bin/github-mcp-server` y volvé a correr `./run.sh` |
 | Quitar GitHub MCP | Borrá el binario y el lanzador, quitá `github` de `opencode.json` y borrá `github.env` |
 
