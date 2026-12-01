@@ -146,7 +146,9 @@ confirm() {
 
 pkg_available() {
   # Returns 0 if dnf can see the package.
-  dnf -q info "$1" >/dev/null 2>&1
+  # stdin is /dev/null so dnf never waits for an invisible GPG-key prompt
+  # (a third-party repo with a missing key can otherwise block the loop).
+  dnf -q info "$1" </dev/null >/dev/null 2>&1
 }
 
 ensure_path_line() {

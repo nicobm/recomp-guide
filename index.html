@@ -1069,6 +1069,7 @@ curl -s http://127.0.0.1:7331/healthz</code></pre>
                 <tbody>
                   <tr><td><code>ghidra: command not found</code></td><td>El paquete no está en el PATH</td><td>Usá <code>/usr/lib64/ghidra/ghidraRun</code> o <code>ghidra-analyzeHeadless</code>; verificá <code>rpm -q ghidra</code></td></tr>
                   <tr><td>La GUI no abre</td><td>Falta una biblioteca o el RPM no se instaló</td><td>Ejecutá <code>/opt/OpenCode/ai.opencode</code> en una terminal y leé el error; reinstalá el RPM</td></tr>
+                  <tr><td><code>run.sh</code> queda en "Selecting a JDK"</td><td>Un repo de terceros pide importar una clave GPG y <code>dnf</code> espera una confirmación invisible</td><td>Actualizá <code>run.sh</code> (ya redirige stdin); si persiste, deshabilitá ese repo o importá su clave</td></tr>
                   <tr><td><code>opencode: command not found</code></td><td>Instalaste solo la GUI</td><td>Abrila desde el menú o con <code>/opt/OpenCode/ai.opencode</code>; para el CLI usá <code>--with-cli</code></td></tr>
                   <tr><td><code>npm</code> falla con permisos</td><td>Intentaste instalar global con <code>sudo</code></td><td>Usá el prefijo <code>~/.npm-global</code> sin sudo</td></tr>
                   <tr><td>romdev arranca con Node 22</td><td>El shebang usa <code>node</code></td><td>Usá el lanzador <code>romdev-server</code>, que llama a <code>/usr/bin/node-24</code></td></tr>
@@ -1391,6 +1392,7 @@ curl -s http://127.0.0.1:7331/healthz</code></pre>
                 <tbody>
                   <tr><td><code>ghidra: command not found</code></td><td>The package is not on the PATH</td><td>Use <code>/usr/lib64/ghidra/ghidraRun</code> or <code>ghidra-analyzeHeadless</code>; check <code>rpm -q ghidra</code></td></tr>
                   <tr><td>The GUI does not open</td><td>Missing library or the RPM did not install</td><td>Run <code>/opt/OpenCode/ai.opencode</code> in a terminal and read the error; reinstall the RPM</td></tr>
+                  <tr><td><code>run.sh</code> hangs at "Selecting a JDK"</td><td>A third-party repo asks to import a GPG key and <code>dnf</code> waits for an invisible confirmation</td><td>Update <code>run.sh</code> (it now redirects stdin); if it persists, disable that repo or import its key</td></tr>
                   <tr><td><code>opencode: command not found</code></td><td>You only installed the GUI</td><td>Open it from the menu or with <code>/opt/OpenCode/ai.opencode</code>; for the CLI use <code>--with-cli</code></td></tr>
                   <tr><td><code>npm</code> permission errors</td><td>Global install with <code>sudo</code></td><td>Use the <code>~/.npm-global</code> prefix without sudo</td></tr>
                   <tr><td>romdev starts with Node 22</td><td>The shebang uses <code>node</code></td><td>Use the <code>romdev-server</code> launcher, which calls <code>/usr/bin/node-24</code></td></tr>

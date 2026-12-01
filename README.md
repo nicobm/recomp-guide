@@ -399,6 +399,7 @@ fallo. Corré `/reload` o cerrá y volvé a abrir la app con los servicios ya ac
 | `address already in use` | Otro proceso ocupa 8082/7331 | `ss -ltnp \| grep 8082` y cerrá el proceso |
 | `ghidra: command not found` | El COPR no pone un wrapper en PATH | Usá `/usr/lib64/ghidra/ghidraRun` o `/usr/lib64/ghidra/support/analyzeHeadless` |
 | dnf avisa `checksum doesn't match` en un mirror | Mirror desincronizado | Reintentá; si persiste, cambiá de mirror |
+| `run.sh` queda en “Selecting a JDK” | Un repo de terceros (por ejemplo `ladybird`) pide importar una clave GPG y `dnf` espera una confirmación que el script ocultaba | Ya está corregido (`dnf info </dev/null`); si persiste, deshabilitá ese repo con `sudo dnf config-manager setopt <repo>.enabled=0` o importá su clave |
 | La GUI no abre | Falta una biblioteca del sistema | Ejecutá `/opt/OpenCode/ai.opencode` en una terminal y leé el error |
 
 ---
