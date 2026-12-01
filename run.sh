@@ -1,38 +1,34 @@
 #!/usr/bin/env bash
 #
-# recomp-guide installer
-# Installs OpenCode + Ghidra + REA + mcp-proxy + romdevtools on:
-#   - Fedora Silverblue (Flatpak + toolbox)
-#   - Fedora Workstation (native packages + COPR, no Flatpak)
+# recomp-guide installer (Fedora Workstation only)
+# Installs OpenCode Desktop + Ghidra + REA + mcp-proxy + romdevtools natively.
 #
 # Repository: https://github.com/nicobm/recomp-guide
 # License: MIT
 #
 # Usage:
-#   ./run.sh                    # auto-detect the edition
-#   ./run.sh --mode silverblue  # force Silverblue path
-#   ./run.sh --mode workstation # force Workstation path
-#   ./run.sh --dry-run          # show what would be done
-#   ./run.sh --yes              # do not ask for confirmation
-#   ./run.sh --services         # also install + enable systemd user services
+#   ./run.sh                  # install / repair everything
+#   ./run.sh --dry-run        # show what would be done
+#   ./run.sh --yes            # do not ask for confirmation
+#   ./run.sh --no-services    # do not install the systemd user services
+#   ./run.sh --with-cli       # also install the OpenCode terminal CLI
 #
 set -Eeuo pipefail
 
-VERSION="1.0.0"
+SCRIPT_VERSION="2.0.0"
 REPO_URL="https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL="https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.sh"
-FLATHUB_URL="https://flathub.org/repo/flathub.flatpakrepo"
-GHIDRA_APP="org.ghidra_sre.Ghidra"
-OPENCODE_APP="ai.opencode.opencode"
 OPENCODE_DESKTOP_RPM="https://opencode.ai/update/api/latest/desktop/opencode/opencode-desktop-linux-x86_64.rpm"
 GHIDRA_COPR="davidgf/ghidra"
+NPM_ALLOW_SCRIPTS="romdevtools,@kmamal/sdl,native-gles,@scarf/scarf,native-dawn"
+MCP_REA_URL="http://127.0.0.1:8082/mcp"
+MCP_ROMDEV_URL="http://127.0.0.1:7331/mcp"
 
-MODE="auto"
 ASSUME_YES=0
 DRY_RUN=0
-INSTALL_SERVICES=0
+INSTALL_SERVICES=1
 WITH_CLI=0
-TOOLBOX_OVERRIDE=""
+MCP_VERIFY_FAILED=0
 
 if [ -t 1 ]; then
   C_RESET=$'\033[0m'
@@ -60,30 +56,26 @@ warn() { printf '%s[!]%s %s\n' "$C_YELLOW" "$C_RESET" "$*" >&2; }
 err()  { printf '%s[error]%s %s\n' "$C_RED" "$C_RESET" "$*" >&2; }
 die()  { err "$*"; exit 1; }
 dim()  { printf '%s%s%s\n' "$C_DIM" "$*" "$C_RESET"; }
+have() { command -v "$1" >/dev/null 2>&1; }
 
 usage() {
   cat <<EOF
-${C_BOLD}recomp-guide installer v${VERSION}${C_RESET}
+${C_BOLD}recomp-guide installer v${SCRIPT_VERSION}${C_RESET}
 
-Installs OpenCode, Ghidra, REA, mcp-proxy and romdevtools on Fedora.
+Installs OpenCode Desktop, Ghidra, REA, mcp-proxy and romdevtools on Fedora Workstation.
 
 ${C_BOLD}Usage${C_RESET}
   ./run.sh [options]
 
 ${C_BOLD}Options${C_RESET}
-  -m, --mode MODE       auto | silverblue | workstation (default: auto)
-      --silverblue      Shortcut for --mode silverblue
-      --workstation     Shortcut for --mode workstation
-  -y, --yes             Do not ask for confirmation
-      --dry-run         Print the plan and exit
-      --services        Install and enable systemd user services
-      --with-cli        Also install the OpenCode terminal CLI on Workstation
-      --toolbox NAME     Use this toolbox on Silverblue instead of the first one
-  -h, --help            Show this help
+  -y, --yes         Do not ask for confirmation
+      --dry-run     Print the plan and exit
+      --no-services Do not install the systemd user services
+      --with-cli    Also install the OpenCode terminal CLI
+  -h, --help        Show this help
 
-${C_BOLD}Detected automatically${C_RESET}
-  Silverblue: /run/ostree-booted exists or rpm-ostree is available.
-  Workstation: Fedora with dnf and no ostree boot marker.
+${C_BOLD}Requirements${C_RESET}
+  Fedora Workstation (native dnf packages), a graphical session and sudo.
 
 ${C_BOLD}Repository${C_RESET}
   ${REPO_URL}
@@ -92,27 +84,14 @@ EOF
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    -m|--mode)
-      [ $# -ge 2 ] || die "Missing value for $1"
-      MODE="$2"; shift 2 ;;
-    --silverblue) MODE="silverblue"; shift ;;
-    --workstation) MODE="workstation"; shift ;;
     -y|--yes) ASSUME_YES=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
-    --services) INSTALL_SERVICES=1; shift ;;
+    --no-services) INSTALL_SERVICES=0; shift ;;
     --with-cli) WITH_CLI=1; shift ;;
-    --toolbox)
-      [ $# -ge 2 ] || die "Missing value for $1"
-      TOOLBOX_OVERRIDE="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) die "Unknown option: $1 (use --help)" ;;
   esac
 done
-
-case "$MODE" in
-  auto|silverblue|workstation) ;;
-  *) die "Invalid mode '$MODE'. Use auto, silverblue or workstation." ;;
-esac
 
 # ---------------------------------------------------------------------------
 # Basic environment
@@ -123,15 +102,10 @@ esac
 . /etc/os-release
 [ "${ID:-}" = "fedora" ] || die "This installer only supports Fedora (found: ${ID:-unknown})."
 
-if [ "$MODE" = "auto" ]; then
-  if [ -e /run/ostree-booted ] || command -v rpm-ostree >/dev/null 2>&1; then
-    MODE="silverblue"
-  elif command -v dnf >/dev/null 2>&1; then
-    MODE="workstation"
-  else
-    die "Could not detect the edition. Use --mode silverblue or --mode workstation."
-  fi
+if [ -e /run/ostree-booted ]; then
+  die "This installer requires Fedora Workstation with native dnf packages."
 fi
+have dnf || die "dnf is missing. This installer targets Fedora Workstation."
 
 ARCH="$(uname -m)"
 case "$ARCH" in
@@ -170,8 +144,6 @@ confirm() {
   esac
 }
 
-have() { command -v "$1" >/dev/null 2>&1; }
-
 pkg_available() {
   # Returns 0 if dnf can see the package.
   dnf -q info "$1" >/dev/null 2>&1
@@ -190,8 +162,8 @@ ensure_path_line() {
 say_common() {
   cat <<EOF
 
-${C_BOLD}recomp-guide v${VERSION}${C_RESET}
-  Edition:   ${C_GREEN}${MODE}${C_RESET}
+${C_BOLD}recomp-guide v${SCRIPT_VERSION}${C_RESET}
+  Edition:   ${C_GREEN}workstation${C_RESET}
   Fedora:    ${VERSION_ID:-unknown} (${PRETTY_NAME:-Fedora})
   Arch:      ${ARCH}
   Log file:  ${LOG_FILE}
@@ -269,14 +241,18 @@ PY
 
 merge_opencode_config() {
   local config_path="$1"
-  local where="$2" # "host" or "toolbox"
   local merge_script="$HOME/.cache/recomp-guide/merge-opencode.py"
   write_merge_script "$merge_script"
+  python3 "$merge_script" "$config_path"
+}
 
-  if [ "$where" = "toolbox" ]; then
-    toolbox run --container "$TOOLBOX_NAME" python3 "$merge_script" "$config_path"
-  else
-    python3 "$merge_script" "$config_path"
+npm_allow_scripts() {
+  local npm_bin="$1"
+  local major
+  major="$("$npm_bin" --version 2>/dev/null | cut -d. -f1 || true)"
+  # npm 11 blocks lifecycle scripts unless they are allow-listed.
+  if [ -n "$major" ] && [ "$major" -ge 11 ] 2>/dev/null; then
+    "$npm_bin" config set allow-scripts "$NPM_ALLOW_SCRIPTS" --location=user >/dev/null 2>&1 || true
   fi
 }
 
@@ -321,7 +297,8 @@ EOF
   ok "systemd user units written to $unit_dir"
   if have systemctl; then
     systemctl --user daemon-reload || true
-    if systemctl --user enable --now recomp-mcp.service recomp-romdev.service; then
+    if systemctl --user enable recomp-mcp.service recomp-romdev.service 2>/dev/null &&
+       systemctl --user restart recomp-mcp.service recomp-romdev.service 2>/dev/null; then
       ok "services enabled (recomp-mcp, recomp-romdev)"
     else
       warn "Could not enable the services automatically. Run:"
@@ -331,48 +308,19 @@ EOF
 }
 
 write_doctor() {
-  local where="$1"
   local target="$HOME/.local/bin/recomp-doctor"
   mkdir -p "$(dirname "$target")"
 
-  if [ "$where" = "toolbox" ]; then
-    cat > "$target" <<EOF
-#!/usr/bin/env bash
-set -uo pipefail
-TB=$(printf '%q' "$TOOLBOX_NAME")
-GHIDRA_FLATPAK=$(printf '%q' "$TOOLBOX_GHIDRA")
-echo "recomp-guide doctor · Silverblue"
-echo "  toolbox: \$TB"
-echo "  Ghidra:  \$GHIDRA_FLATPAK"
-echo
-echo "-- host ports --"
-ss -ltnp 2>/dev/null | grep -E ':(8082|7331)\b' || echo "  (no listeners)"
-echo
-echo "-- toolbox tools --"
-toolbox run --container "\$TB" bash -lc '
-  set +e
-  printf "  node:       "; node --version 2>/dev/null || echo missing
-  printf "  npm:        "; npm --version 2>/dev/null || echo missing
-  printf "  node-24:    "; /usr/bin/node-24 --version 2>/dev/null || echo missing
-  printf "  java:       "; java -version 2>&1 | head -1 || echo missing
-  printf "  uv:         "; uv --version 2>/dev/null || echo missing
-  printf "  rea:        "; "\$HOME/.npm-global/bin/rea" --version 2>/dev/null || echo missing
-  printf "  mcp-proxy:  "; "\$HOME/.local/bin/mcp-proxy" --version 2>/dev/null || echo missing
-  printf "  romdev:     "; test -x "\$HOME/.local/bin/romdev-server" && echo ready || echo missing
-  printf "  launch.properties: "; test -f /var/config/ghidra.properties && echo ready || echo missing
-'
-echo
-echo "-- HTTP --"
-printf "  rea  /mcp:  "; curl -s -o /dev/null -w '%{http_code}\\n' http://127.0.0.1:8082/mcp 2>/dev/null || echo "not running"
-printf "  romdev health: "; curl -s http://127.0.0.1:7331/healthz 2>/dev/null || echo "not running"; echo
-EOF
-  else
-    cat > "$target" <<EOF
+  cat > "$target" <<EOF
 #!/usr/bin/env bash
 set -uo pipefail
 GHIDRA_DIR=$(printf '%q' "$GHIDRA_DIR")
-echo "recomp-guide doctor · Workstation"
+echo "recomp-guide doctor · Fedora Workstation"
 echo "  Ghidra: \$GHIDRA_DIR"
+echo
+echo "-- services --"
+systemctl --user is-active recomp-mcp.service 2>/dev/null | sed 's/^/  recomp-mcp:    /'
+systemctl --user is-active recomp-romdev.service 2>/dev/null | sed 's/^/  recomp-romdev: /'
 echo
 echo "-- ports --"
 ss -ltnp 2>/dev/null | grep -E ':(8082|7331)\b' || echo "  (no listeners)"
@@ -390,274 +338,105 @@ printf "  mcp-proxy:  "; "\$HOME/.local/bin/mcp-proxy" --version 2>/dev/null || 
 printf "  romdev:     "; test -x "\$HOME/.local/bin/romdev-server" && echo ready || echo missing
 echo
 echo "-- HTTP --"
-printf "  rea  /mcp:  "; curl -s -o /dev/null -w '%{http_code}\\n' http://127.0.0.1:8082/mcp 2>/dev/null || echo "not running"
+printf "  rea  /mcp:  "; if curl -fsS -m 5 -o /dev/null \\
+  -H 'Accept: application/json, text/event-stream' \\
+  -H 'Content-Type: application/json' \\
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"recomp-doctor","version":"1"}}}' \\
+  http://127.0.0.1:8082/mcp 2>/dev/null; then echo "ok"; else echo "not running"; fi
 printf "  romdev health: "; curl -s http://127.0.0.1:7331/healthz 2>/dev/null || echo "not running"; echo
 EOF
-  fi
   chmod +x "$target"
 }
 
 # ---------------------------------------------------------------------------
-# Silverblue path
+# MCP smoke test
 # ---------------------------------------------------------------------------
 
-flatpak_ghidra_host_path() {
-  local location candidate
-  location="$(flatpak info --show-location "$GHIDRA_APP" 2>/dev/null || true)"
-  if [ -n "$location" ]; then
-    for candidate in "$location/files/lib/ghidra" "$location/lib/ghidra"; do
-      if [ -d "$candidate" ]; then
-        printf '%s\n' "$candidate"
-        return 0
-      fi
-    done
-  fi
-  for candidate in \
-    "/var/lib/flatpak/app/$GHIDRA_APP/current/active/files/lib/ghidra" \
-    "$HOME/.local/share/flatpak/app/$GHIDRA_APP/current/active/files/lib/ghidra"; do
-    if [ -d "$candidate" ]; then
-      printf '%s\n' "$candidate"
+mcp_probe() {
+  curl -fsS -m 5 -o /dev/null \
+    -H 'Accept: application/json, text/event-stream' \
+    -H 'Content-Type: application/json' \
+    -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"recomp-guide","version":"1"}}}' \
+    "$1" 2>/dev/null
+}
+
+wait_for_mcp() {
+  local url="$1" timeout="${2:-30}" i
+  for ((i = 0; i < timeout; i++)); do
+    if mcp_probe "$url"; then
       return 0
     fi
+    sleep 1
   done
   return 1
 }
 
-host_to_toolbox_path() {
-  local path="$1"
-  case "$path" in
-    "$HOME"/*) printf '/run/host/var/home/%s/%s\n' "$USER" "${path#"$HOME"/}" ;;
-    *) printf '/run/host%s\n' "$path" ;;
-  esac
+port_open() {
+  local port="$1"
+  if have ss; then
+    ss -ltn 2>/dev/null | awk '{ print $4 }' | grep -qE "[:.]${port}$"
+  else
+    (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null
+  fi
 }
 
-discover_toolbox() {
-  local name
-  name="$(toolbox list --containers 2>/dev/null | awk 'NR > 1 && $2 != "" { print $2; exit }')"
-  if [ -n "$name" ]; then
-    printf '%s\n' "$name"
-    return 0
-  fi
-  return 1
-}
+verify_mcp_stack() {
+  local names=(rea romdev)
+  local urls=("$MCP_REA_URL" "$MCP_ROMDEV_URL")
+  local ports=(8082 7331)
+  local launchers=("$HOME/.local/bin/recomp-start-mcp" "$HOME/.local/bin/recomp-start-romdev")
+  local logdir="$HOME/.cache/recomp-guide"
+  local pids=("" "")
+  local failed=0 i pid
 
-silverblue_plan() {
-  local tb="${1:-<create one>}"
-  cat <<EOF
-Plan for Fedora Silverblue:
-  1. Ensure Flathub, install ${GHIDRA_APP} and ${OPENCODE_APP} (system Flatpak).
-  2. Create/reuse toolbox: ${tb}
-  3. Inside the toolbox install: Java, Node, npm, nodejs24, uv, git, curl, tar, unzip, procps-ng.
-  4. Install mcp-proxy (uv), rea-agents (npm), romdevtools (npm-24).
-  5. Create ~/.local/bin/romdev-server.
-  6. Fix /var/config/ghidra.properties for headless Ghidra.
-  7. Write ~/.var/app/${OPENCODE_APP}/config/opencode/opencode.json.
-  8. Create ~/.local/bin/recomp-start-mcp, recomp-start-romdev and recomp-doctor.
-EOF
-}
-
-install_silverblue() {
-  have flatpak || die "flatpak is missing. On Silverblue it should be preinstalled."
-  have toolbox || die "toolbox is missing. Install it with: sudo rpm-ostree install toolbox (then reboot)."
-
-  log "Checking Flathub"
-  if ! flatpak remotes --columns=name 2>/dev/null | grep -Fqx 'flathub'; then
-    run_sudo flatpak remote-add --if-not-exists --system flathub "$FLATHUB_URL"
-  else
-    ok "Flathub already configured"
-  fi
-
-  log "Installing Flatpak applications"
-  local app
-  for app in "$GHIDRA_APP" "$OPENCODE_APP"; do
-    if flatpak list --app --columns=application 2>/dev/null | grep -Fqx "$app"; then
-      ok "$app already installed"
-    else
-      run_sudo flatpak install --system -y flathub "$app"
-    fi
-  done
-
-  HOST_GHIDRA="$(flatpak_ghidra_host_path || true)"
-  [ -n "$HOST_GHIDRA" ] || die "Could not locate the Ghidra Flatpak. Open it once and re-run the installer."
-
-  if [ -n "$TOOLBOX_OVERRIDE" ]; then
-    TOOLBOX_NAME="$TOOLBOX_OVERRIDE"
-    if ! toolbox list --containers 2>/dev/null | awk 'NR > 1 { print $2 }' | grep -Fqx "$TOOLBOX_NAME"; then
-      die "Toolbox '$TOOLBOX_NAME' does not exist. Check: toolbox list"
-    fi
-  else
-    TOOLBOX_NAME="$(discover_toolbox || true)"
-    if [ -z "$TOOLBOX_NAME" ]; then
-      log "Creating a toolbox (this can take a few minutes)"
-      toolbox create
-      TOOLBOX_NAME="$(discover_toolbox || true)"
-      [ -n "$TOOLBOX_NAME" ] || die "Could not create or find a toolbox."
-    fi
-  fi
-  ok "Using toolbox: $TOOLBOX_NAME"
-
-  TOOLBOX_GHIDRA="$(host_to_toolbox_path "$HOST_GHIDRA")"
-  local alternative="/run/host/home/$USER/${HOST_GHIDRA#"$HOME"/}"
-  if ! toolbox run --container "$TOOLBOX_NAME" test -d "$TOOLBOX_GHIDRA" 2>/dev/null; then
-    if toolbox run --container "$TOOLBOX_NAME" test -d "$alternative" 2>/dev/null; then
-      TOOLBOX_GHIDRA="$alternative"
-    else
-      warn "Ghidra is not visible at $TOOLBOX_GHIDRA inside the toolbox."
-      warn "The installer will continue, but REA may not find Ghidra."
-    fi
-  fi
-  ok "Ghidra inside toolbox: $TOOLBOX_GHIDRA"
-
-  local toolbox_script="$HOME/.cache/recomp-guide/toolbox-install.sh"
-  mkdir -p "$(dirname "$toolbox_script")"
-  cat > "$toolbox_script" <<'INNER'
-#!/usr/bin/env bash
-set -Eeuo pipefail
-export PATH="$HOME/.npm-global/bin:$HOME/.local/bin:$PATH"
-
-say()  { printf '\033[1;36m[toolbox]==>\033[0m %s\n' "$*"; }
-ok()   { printf '\033[1;32m[toolbox][ok]\033[0m %s\n' "$*"; }
-warn() { printf '\033[1;33m[toolbox][!]\033[0m %s\n' "$*" >&2; }
-
-mkdir -p "$HOME/.npm-global" "$HOME/.local/bin" "$HOME/.cache/recomp-guide"
-
-say "Installing base packages"
-sudo dnf install -y git curl tar unzip procps-ng python3 nodejs npm uv || \
-  warn "Some base packages failed to install; check the output above."
-
-say "Selecting a JDK"
-JAVA_PKG=""
-for candidate in java-25-openjdk-devel java-21-openjdk-devel java-latest-openjdk-devel; do
-  if dnf -q info "$candidate" >/dev/null 2>&1; then
-    JAVA_PKG="$candidate"
-    break
-  fi
-done
-if [ -n "$JAVA_PKG" ]; then
-  sudo dnf install -y "$JAVA_PKG"
-  ok "JDK installed: $JAVA_PKG"
-else
-  warn "No JDK package found. Install a JDK manually (Ghidra needs Java 21+)."
-fi
-
-say "Installing Node.js 24 packages when available"
-if dnf -q info nodejs24 >/dev/null 2>&1; then
-  sudo dnf install -y nodejs24 nodejs24-npm || warn "nodejs24 installation failed"
-else
-  warn "nodejs24 is not available in this Fedora release."
-fi
-
-say "Installing mcp-proxy"
-if uv tool list 2>/dev/null | grep -q '^mcp-proxy'; then
-  uv tool upgrade mcp-proxy || warn "mcp-proxy upgrade failed"
-else
-  uv tool install mcp-proxy
-fi
-
-say "Installing REA"
-npm config set prefix "$HOME/.npm-global"
-npm install --global rea-agents
-
-say "Installing romdevtools"
-NODE24=""
-if command -v npm-24 >/dev/null 2>&1; then
-  npm-24 config set prefix "$HOME/.npm-global"
-  npm-24 install --global romdevtools
-  NODE24="/usr/bin/node-24"
-elif command -v node >/dev/null 2>&1 && [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 24 ]; then
-  npm config set prefix "$HOME/.npm-global"
-  npm install --global romdevtools
-  NODE24="$(command -v node)"
-else
-  warn "Node 24 is required for romdevtools and was not found."
-fi
-
-if [ -n "$NODE24" ]; then
-  cat > "$HOME/.local/bin/romdev-server" <<EOF
-#!/bin/sh
-exec "$NODE24" "\$HOME/.npm-global/lib/node_modules/romdevtools/src/mcp/server.js" "\$@"
-EOF
-  chmod +x "$HOME/.local/bin/romdev-server"
-  ok "romdev-server launcher created with $NODE24"
-fi
-
-say "Preparing Ghidra headless"
-if [ -n "${GHIDRA_FLATPAK:-}" ] && [ -d "$GHIDRA_FLATPAK" ]; then
-  sudo mkdir -p /var/config
-  if [ -f "$GHIDRA_FLATPAK/support/launch.properties.orig" ]; then
-    sudo install -m 0644 "$GHIDRA_FLATPAK/support/launch.properties.orig" /var/config/ghidra.properties
-    ok "launch.properties copied"
-  elif [ -f "$GHIDRA_FLATPAK/support/launch.properties" ]; then
-    sudo install -m 0644 "$GHIDRA_FLATPAK/support/launch.properties" /var/config/ghidra.properties
-    ok "launch.properties copied"
-  else
-    warn "launch.properties not found under $GHIDRA_FLATPAK/support"
-  fi
-else
-  warn "GHIDRA_FLATPAK is not set or not visible."
-fi
-
-say "Running rea doctor (informational)"
-if [ -x "$HOME/.npm-global/bin/rea" ] && [ -n "${GHIDRA_FLATPAK:-}" ]; then
-  JAVA_BIN="$(command -v java || true)"
-  if [ -n "$JAVA_BIN" ]; then
-    export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$JAVA_BIN")")")"
-  fi
-  GHIDRA_INSTALL_DIR="$GHIDRA_FLATPAK" \
-    "$HOME/.npm-global/bin/rea" doctor --provider ghidra || warn "rea doctor reported a problem"
-fi
-
-ok "Toolbox setup finished"
-INNER
-  chmod +x "$toolbox_script"
-
-  log "Installing dependencies inside toolbox $TOOLBOX_NAME"
-  if ! toolbox run --container "$TOOLBOX_NAME" env GHIDRA_FLATPAK="$TOOLBOX_GHIDRA" bash "$toolbox_script"; then
-    warn "The toolbox setup failed. You can inspect/re-run it with:"
-    warn "  toolbox run --container $TOOLBOX_NAME env GHIDRA_FLATPAK=$TOOLBOX_GHIDRA bash $toolbox_script"
-    exit 1
-  fi
-
-  ensure_path_line
-
-  log "Writing OpenCode configuration"
-  local config_dir="$HOME/.var/app/$OPENCODE_APP/config/opencode"
-  local config_path="$config_dir/opencode.json"
-  mkdir -p "$config_dir"
-  merge_opencode_config "$config_path" "toolbox"
-  ok "OpenCode config: $config_path"
-
-  log "Writing launchers"
-  mkdir -p "$HOME/.local/bin"
-  cat > "$HOME/.local/bin/recomp-start-mcp" <<EOF
-#!/usr/bin/env bash
-set -euo pipefail
-TB=$(printf '%q' "$TOOLBOX_NAME")
-GHIDRA_FLATPAK=$(printf '%q' "$TOOLBOX_GHIDRA")
-exec toolbox run --container "\$TB" "\$HOME/.local/bin/mcp-proxy" \\
-  --stateless --port 8082 --host 127.0.0.1 \\
-  --pass-environment \\
-  -e GHIDRA_INSTALL_DIR "\$GHIDRA_FLATPAK" \\
-  -e REA_ANALYSIS_PROVIDER ghidra \\
-  -- "\$HOME/.npm-global/bin/rea" mcp
-EOF
-  cat > "$HOME/.local/bin/recomp-start-romdev" <<EOF
-#!/usr/bin/env bash
-set -euo pipefail
-TB=$(printf '%q' "$TOOLBOX_NAME")
-exec toolbox run --container "\$TB" "\$HOME/.local/bin/romdev-server" "\$@"
-EOF
-  chmod +x "$HOME/.local/bin/recomp-start-mcp" "$HOME/.local/bin/recomp-start-romdev"
-  write_doctor "toolbox"
-  ok "Launchers: recomp-start-mcp, recomp-start-romdev, recomp-doctor"
+  mkdir -p "$logdir"
+  log "Verifying the MCP servers"
 
   if [ "$INSTALL_SERVICES" -eq 1 ]; then
-    write_service_units
+    for i in 0 1; do
+      if wait_for_mcp "${urls[$i]}" 30; then
+        ok "${names[$i]} answers on ${urls[$i]}"
+      else
+        warn "${names[$i]} did not answer (unit recomp-${names[$i]}.service)"
+        warn "  journalctl --user -u recomp-${names[$i]}.service -n 40"
+        failed=1
+      fi
+    done
+  else
+    for i in 0 1; do
+      if mcp_probe "${urls[$i]}"; then
+        ok "${names[$i]} answers on ${urls[$i]}"
+        continue
+      fi
+      if port_open "${ports[$i]}"; then
+        warn "${names[$i]} is listening on ${ports[$i]} but did not answer the MCP probe"
+        failed=1
+        continue
+      fi
+      "${launchers[$i]}" >"$logdir/smoke-${names[$i]}.log" 2>&1 &
+      pids[$i]=$!
+    done
+
+    for i in 0 1; do
+      pid="${pids[$i]}"
+      [ -n "$pid" ] || continue
+      if wait_for_mcp "${urls[$i]}" 25; then
+        ok "${names[$i]} answers on ${urls[$i]} (smoke test)"
+      else
+        warn "${names[$i]} did not answer; log: $logdir/smoke-${names[$i]}.log"
+        failed=1
+      fi
+      kill "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+    done
   fi
+
+  MCP_VERIFY_FAILED="$failed"
+  return 0
 }
 
 # ---------------------------------------------------------------------------
-# Workstation path
+# Workstation install
 # ---------------------------------------------------------------------------
 
 install_ghidra_tarball() {
@@ -690,10 +469,9 @@ install_ghidra_tarball() {
 }
 
 install_workstation() {
-  have dnf || die "dnf is missing. This is not a Fedora Workstation system."
-
   log "Installing base packages"
-  run_sudo dnf install -y dnf-plugins-core git curl tar unzip procps-ng python3 uv \
+  run_sudo dnf install -y --setopt=install_weak_deps=False \
+    dnf-plugins-core git curl tar unzip procps-ng python3 uv \
     nodejs npm mesa-libEGL mesa-libGLES
 
   log "Selecting a JDK"
@@ -706,7 +484,7 @@ install_workstation() {
     fi
   done
   if [ -n "$java_pkg" ]; then
-    run_sudo dnf install -y "$java_pkg"
+    run_sudo dnf install -y --setopt=install_weak_deps=False "$java_pkg"
     ok "JDK installed: $java_pkg"
   else
     warn "No JDK package found. Ghidra needs Java 21+."
@@ -714,7 +492,7 @@ install_workstation() {
 
   log "Installing Node.js 24 packages when available"
   if pkg_available nodejs24; then
-    run_sudo dnf install -y nodejs24 nodejs24-npm
+    run_sudo dnf install -y --setopt=install_weak_deps=False nodejs24 nodejs24-npm
   else
     warn "nodejs24 is not available in this Fedora release; romdevtools needs Node 24."
   fi
@@ -741,7 +519,7 @@ install_workstation() {
   fi
   ok "Ghidra directory: $GHIDRA_DIR"
 
-  log "Installing the OpenCode desktop GUI (native, no Flatpak)"
+  log "Installing the OpenCode desktop GUI (native RPM)"
   if [ -x /opt/OpenCode/ai.opencode ]; then
     ok "OpenCode desktop is already installed"
   else
@@ -771,13 +549,21 @@ install_workstation() {
   npm config set prefix "$HOME/.npm-global"
   npm install --global rea-agents
 
+  if [ -x "$HOME/.npm-global/bin/rea" ]; then
+    log "Installing the REA agent skill"
+    "$HOME/.npm-global/bin/rea" setup --yes --skill-client opencode || \
+      warn "Could not install the REA skill; run: rea setup --yes --skill-client opencode"
+  fi
+
   log "Installing romdevtools"
   local node24=""
   if have npm-24; then
+    npm_allow_scripts npm-24
     npm-24 config set prefix "$HOME/.npm-global"
     npm-24 install --global romdevtools
     node24="/usr/bin/node-24"
   elif have node && [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 24 ]; then
+    npm_allow_scripts npm
     npm config set prefix "$HOME/.npm-global"
     npm install --global romdevtools
     node24="$(command -v node)"
@@ -796,7 +582,7 @@ EOF
 
   log "Writing OpenCode configuration"
   local config_path="$HOME/.config/opencode/opencode.json"
-  merge_opencode_config "$config_path" "host"
+  merge_opencode_config "$config_path"
   ok "OpenCode config: $config_path"
 
   log "Writing launchers"
@@ -822,8 +608,12 @@ set -euo pipefail
 exec "$HOME/.local/bin/romdev-server" "$@"
 EOF
   chmod +x "$HOME/.local/bin/recomp-start-mcp" "$HOME/.local/bin/recomp-start-romdev"
-  write_doctor "host"
+  write_doctor
   ok "Launchers: recomp-start-mcp, recomp-start-romdev, recomp-doctor"
+
+  if [ "$INSTALL_SERVICES" -eq 1 ]; then
+    write_service_units
+  fi
 
   log "Running rea doctor (informational)"
   if [ -x "$HOME/.npm-global/bin/rea" ]; then
@@ -831,9 +621,7 @@ EOF
       warn "rea doctor reported a problem"
   fi
 
-  if [ "$INSTALL_SERVICES" -eq 1 ]; then
-    write_service_units
-  fi
+  verify_mcp_stack
 }
 
 # ---------------------------------------------------------------------------
@@ -848,63 +636,64 @@ say_common
 echo -e "  Repo:      ${REPO_URL}\n"
 
 if [ "$DRY_RUN" -eq 1 ]; then
-  if [ "$MODE" = "silverblue" ]; then
-    TB="${TOOLBOX_OVERRIDE:-$(discover_toolbox || true)}"
-    silverblue_plan "${TB:-<create one>}"
-  else
-    cat <<EOF
+  cat <<EOF
 Plan for Fedora Workstation:
-  1. Install dnf-plugins-core, git, curl, tar, unzip, procps-ng, python3, uv, nodejs, npm.
+  1. Install dnf-plugins-core, git, curl, tar, unzip, procps-ng, python3, uv,
+     nodejs, npm, mesa-libEGL and mesa-libGLES (without weak dependencies).
   2. Install a JDK (25, 21 or latest).
   3. Install nodejs24 + nodejs24-npm.
   4. Enable COPR ${GHIDRA_COPR}, install ghidra (fallback: official ZIP in /opt/ghidra).
   5. Install the OpenCode desktop GUI (RPM): ${OPENCODE_DESKTOP_RPM}
   6. $( [ "$WITH_CLI" -eq 1 ] && printf 'Also install the OpenCode terminal CLI.' || printf 'Skip the terminal CLI (use --with-cli to add it).' )
-  7. Install mcp-proxy (uv), rea-agents (npm), romdevtools (npm-24).
+  7. Install mcp-proxy (uv), rea-agents + the REA skill, romdevtools (npm-24).
   8. Create ~/.local/bin/romdev-server.
   9. Write ~/.config/opencode/opencode.json.
  10. Create ~/.local/bin/recomp-start-mcp, recomp-start-romdev and recomp-doctor.
+ 11. $( [ "$INSTALL_SERVICES" -eq 1 ] && printf 'Install and start the systemd user services.' || printf 'Skip the systemd user services (--no-services).' )
+ 12. Smoke-test both MCP endpoints.
 EOF
-  fi
   echo
   dim "Dry run: nothing was changed."
   exit 0
 fi
 
 if [ "$ASSUME_YES" -eq 0 ]; then
-  confirm "Install and configure the ${MODE} environment?" || {
+  confirm "Install and configure the Fedora Workstation environment?" || {
     log "Cancelled."
     exit 0
   }
 fi
 
-if [ "$MODE" = "silverblue" ]; then
-  install_silverblue
-else
-  install_workstation
-fi
+install_workstation
 
 echo
-ok "Done."
+if [ "$MCP_VERIFY_FAILED" -eq 0 ]; then
+  ok "Done. The MCP servers answered the smoke test."
+else
+  warn "Done, but at least one MCP server did not answer the smoke test."
+fi
 cat <<EOF
 
 ${C_BOLD}Next steps${C_RESET}
-  1. Start the MCP servers (two terminals, or use systemd):
+  1. Check the MCP services (the installer leaves them running):
+       systemctl --user status recomp-mcp recomp-romdev
+       # or in two terminals:
        ~/.local/bin/recomp-start-mcp
        ~/.local/bin/recomp-start-romdev
 
   2. Check the environment:
        ~/.local/bin/recomp-doctor
 
-  3. Open the OpenCode desktop app (menu → OpenCode) and run /reload, then /mcps.
-     You should see ${C_GREEN}rea${C_RESET} and ${C_GREEN}romdev${C_RESET} connected.
+  3. Open the OpenCode desktop app (menu → OpenCode) and run /reload, then /mcp.
+     If the app was already open before the servers started, opencode caches the
+     failure: restart the app (or run /reload) with the servers already running.
      On Workstation the GUI binary is /opt/OpenCode/ai.opencode.
 
   4. Smoke test:
        "Use rea to open /usr/bin/ls and show me the binary_overview."
 
 ${C_BOLD}Config${C_RESET}
-  $( [ "$MODE" = "silverblue" ] && printf '%s' "$HOME/.var/app/$OPENCODE_APP/config/opencode/opencode.json" || printf '%s' "$HOME/.config/opencode/opencode.json" )
+  $HOME/.config/opencode/opencode.json
 
 ${C_BOLD}Docs${C_RESET}
   ${REPO_URL}

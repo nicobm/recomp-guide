@@ -1,32 +1,29 @@
 <!doctype html>
-<html lang="es" data-theme="dark" data-lang="es" data-edition="silverblue">
+<html lang="es" data-theme="dark" data-lang="es">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#070b10">
-  <meta name="description" content="Guía bilingüe para montar OpenCode + Ghidra + REA + romdev en Fedora Silverblue o Fedora Workstation: Flatpak, COPR, MCP, ingeniería inversa y recompilación.">
+  <meta name="description" content="Guía bilingüe para montar OpenCode + Ghidra + REA + romdev en Fedora Workstation dentro de una VM de GNOME Boxes: paquetes nativos, COPR, MCP, ingeniería inversa y recompilación.">
   <meta property="og:title" content="OpenCode + Ghidra + REA + romdev">
-  <meta property="og:description" content="Dos ediciones de Fedora, un mismo entorno de ingeniería inversa y recompilación.">
+  <meta property="og:description" content="OpenCode + Ghidra + REA + romdev en Fedora Workstation, nativo y dentro de una VM de GNOME Boxes.">
   <meta property="og:type" content="website">
-  <title>OpenCode + Ghidra + REA + romdev · Fedora Silverblue &amp; Workstation</title>
+  <title>OpenCode + Ghidra + REA + romdev · Fedora Workstation</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b0f14'/%3E%3Cpath d='M18 44V20h13c7 0 11 3.6 11 9.2 0 4.2-2.3 7.1-6.2 8.3L44 44h-8.4l-6.7-6H26v6h-8Zm8-12h5c2.5 0 4-1.1 4-3.1S33.5 26 31 26h-5v6Z' fill='%234ade80'/%3E%3C/svg%3E">
   <script>
     (function () {
-      var lang, edition, theme, params;
+      var lang, theme, params;
       try { params = new URLSearchParams(window.location.search); } catch (e) { params = null; }
       try { lang = localStorage.getItem('recomp-guide-lang'); } catch (e) {}
-      try { edition = localStorage.getItem('recomp-guide-edition'); } catch (e) {}
       try { theme = localStorage.getItem('recomp-guide-theme'); } catch (e) {}
 
       if (params) {
         if (params.get('lang') === 'es' || params.get('lang') === 'en') lang = params.get('lang');
-        if (params.get('edition') === 'silverblue' || params.get('edition') === 'workstation') edition = params.get('edition');
       }
       if (lang !== 'es' && lang !== 'en') {
         lang = (navigator.language || 'es').toLowerCase().indexOf('en') === 0 ? 'en' : 'es';
       }
-      if (edition !== 'silverblue' && edition !== 'workstation') edition = 'silverblue';
       if (theme !== 'auto' && theme !== 'light' && theme !== 'dark') theme = 'auto';
 
       // "auto" follows the live prefers-color-scheme value from GNOME.
@@ -35,7 +32,6 @@
         : theme;
 
       document.documentElement.dataset.lang = lang;
-      document.documentElement.dataset.edition = edition;
       document.documentElement.dataset.themeMode = theme;
       document.documentElement.dataset.theme = effectiveTheme;
       document.documentElement.lang = lang;
@@ -481,58 +477,9 @@
     .btn.primary:hover { color: #04120a; filter: brightness(1.05); }
     .btn svg { width: 16px; height: 16px; }
 
-    .edition-tabs {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 8px;
-      margin: 0 0 30px;
-      padding: 6px;
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      background: var(--card);
-      box-shadow: var(--shadow-soft);
-    }
-    .edition-tab {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      padding: 12px 14px;
-      border: 1px solid transparent;
-      border-radius: 11px;
-      background: transparent;
-      color: var(--muted);
-      text-align: left;
-      cursor: pointer;
-      transition: background .16s ease, border-color .16s ease, color .16s ease;
-    }
-    .edition-tab:hover { background: var(--card-2); color: var(--text); }
-    .edition-tab[aria-selected="true"] {
-      background: var(--accent-soft);
-      border-color: var(--accent-line);
-      color: var(--text);
-    }
-    .edition-tab .tab-icon {
-      flex: 0 0 auto;
-      width: 34px;
-      height: 34px;
-      border-radius: 9px;
-      display: grid;
-      place-items: center;
-      font-family: var(--mono);
-      font-size: 11px;
-      font-weight: 800;
-      color: #04120a;
-      background: linear-gradient(135deg, var(--accent), var(--accent-2));
-    }
-    .edition-tab strong { display: block; font-size: 14px; line-height: 1.2; }
-    .edition-tab small { display: block; margin-top: 2px; color: var(--muted-2); font-size: 11.5px; font-weight: 500; }
-
-    [data-lang-block], [data-edition-panel] { display: none; }
+    [data-lang-block] { display: none; }
     html[data-lang="es"] [data-lang-block="es"],
     html[data-lang="en"] [data-lang-block="en"] { display: block; }
-    html[data-edition="silverblue"] [data-edition-panel="silverblue"],
-    html[data-edition="workstation"] [data-edition-panel="workstation"] { display: block; }
-
     .markdown-body {
       font-size: 16px;
       line-height: 1.74;
@@ -696,37 +643,6 @@
     .markdown-body td code, .markdown-body th code { white-space: nowrap; }
 
     .lead { max-width: 72ch; color: var(--muted); font-size: 16.5px; }
-    .compare-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 14px;
-      margin: 1.3rem 0;
-    }
-    .compare-card {
-      padding: 18px;
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      background: color-mix(in srgb, var(--card) 82%, transparent);
-    }
-    .compare-card h3 { margin-top: 0; }
-    .compare-card p { color: var(--muted); font-size: 14px; }
-    .compare-card ul { margin-bottom: 0; font-size: 13.5px; }
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      margin-bottom: 10px;
-      padding: 3px 8px;
-      border: 1px solid var(--accent-line);
-      border-radius: 999px;
-      background: var(--accent-soft);
-      color: var(--accent);
-      font-family: var(--mono);
-      font-size: 10.5px;
-      font-weight: 700;
-      letter-spacing: .03em;
-      text-transform: uppercase;
-    }
     .callout {
       margin: 1.3rem 0;
       padding: 14px 16px;
@@ -743,10 +659,7 @@
       font-size: 12.5px;
       line-height: 1.55;
       color: #c7d7e8;
-    }
-    .edition-panel > h2:first-child { margin-top: 0; }
-    .edition-panel h2 { scroll-margin-top: calc(var(--topbar) + 26px); }
-    .mini-note { color: var(--muted-2); font-size: 13px; }
+    }    .mini-note { color: var(--muted-2); font-size: 13px; }
 
     .page-footer {
       margin-top: 54px;
@@ -828,13 +741,9 @@
       body.nav-open .overlay { opacity: 1; pointer-events: auto; }
       main { max-width: none; }
       .hero { border-radius: 20px; }
-      .compare-grid { grid-template-columns: 1fr; }
     }
     @media (max-width: 620px) {
-      .lang-switch button { padding: 5px 6px; }
-      .edition-tabs { grid-template-columns: 1fr; }
-      .edition-tab { padding: 10px 12px; }
-    }
+      .lang-switch button { padding: 5px 6px; }    }
     @media (max-width: 520px) {
       .hero { padding: 22px; }
       .hero h1 { font-size: clamp(1.9rem, 10vw, 2.5rem); }
@@ -853,7 +762,7 @@
       html.theme-transition *::after { transition-duration: .001ms !important; }
     }
     @media print {
-      body::before, #progress, .topbar, .sidebar, .overlay, #toTop, .copy-btn, .hero-actions, .edition-tabs { display: none !important; }
+      body::before, #progress, .topbar, .sidebar, .overlay, #toTop, .copy-btn, .hero-actions { display: none !important; }
       .layout { display: block; max-width: none; padding: 0; }
       main { max-width: none; }
       .hero { box-shadow: none; border: 0; padding: 0; margin-bottom: 18px; background: transparent; }
@@ -933,10 +842,10 @@
       <section class="hero" aria-labelledby="heroTitle">
         <div class="eyebrow" data-es="Ingeniería inversa · ROMs · recompilación" data-en="Reverse engineering · ROMs · recompilation">Ingeniería inversa · ROMs · recompilación</div>
         <h1 id="heroTitle">OpenCode + Ghidra + <span class="grad">REA + romdev</span></h1>
-        <p data-es="Dos formas de montar el mismo entorno: Fedora Silverblue con Flatpak y toolbox, o Fedora Workstation con paquetes nativos, COPR y OpenCode Desktop (GUI). Elegí una ruta y seguí los pasos; el resultado es el mismo: dos servidores MCP y un agente con acceso real a tus binarios y ROMs." data-en="Two ways to build the same environment: Fedora Silverblue with Flatpak and toolbox, or Fedora Workstation with native packages, COPR and the OpenCode Desktop GUI. Pick a track and follow the steps; the result is the same: two MCP servers and an agent with real access to your binaries and ROMs.">Dos formas de montar el mismo entorno: Fedora Silverblue con Flatpak y toolbox, o Fedora Workstation con paquetes nativos, COPR y OpenCode Desktop (GUI). Elegí una ruta y seguí los pasos; el resultado es el mismo: dos servidores MCP y un agente con acceso real a tus binarios y ROMs.</p>
+        <p data-es="Una sola ruta, todo nativo: Fedora Workstation dentro de una VM de GNOME Boxes, con OpenCode Desktop, Ghidra desde COPR y los servidores MCP corriendo como servicios de usuario. El resultado: dos servidores MCP y un agente con acceso real a tus binarios y ROMs." data-en="One path, fully native: Fedora Workstation inside a GNOME Boxes VM, with OpenCode Desktop, Ghidra from COPR and the MCP servers running as user services. The result: two MCP servers and an agent with real access to your binaries and ROMs.">Una sola ruta, todo nativo: Fedora Workstation dentro de una VM de GNOME Boxes, con OpenCode Desktop, Ghidra desde COPR y los servidores MCP corriendo como servicios de usuario. El resultado: dos servidores MCP y un agente con acceso real a tus binarios y ROMs.</p>
         <div class="chips">
-          <span class="chip">Fedora Silverblue</span>
           <span class="chip">Fedora Workstation</span>
+          <span class="chip">GNOME Boxes VM</span>
           <span class="chip">Ghidra 12.1+</span>
           <span class="chip">OpenCode 2.x</span>
           <span class="chip">rea-agents 6.7+</span>
@@ -958,78 +867,45 @@
         </div>
       </section>
 
-      <div class="edition-tabs" role="tablist" aria-label="Edición" data-es-aria="Edición" data-en-aria="Edition">
-        <button class="edition-tab" type="button" role="tab" data-set-edition="silverblue" aria-selected="true" aria-controls="guia">
-          <span class="tab-icon">SB</span>
-          <span>
-            <strong>Fedora Silverblue</strong>
-            <small data-es="Flatpak + toolbox" data-en="Flatpak + toolbox">Flatpak + toolbox</small>
-          </span>
-        </button>
-        <button class="edition-tab" type="button" role="tab" data-set-edition="workstation" aria-selected="false" aria-controls="guia">
-          <span class="tab-icon">WS</span>
-          <span>
-            <strong>Fedora Workstation</strong>
-            <small data-es="Nativo + COPR" data-en="Native + COPR">Nativo + COPR</small>
-          </span>
-        </button>
-      </div>
-
       <article class="markdown-body" id="guia">
         <!-- ============================ SPANISH ============================ -->
         <div data-lang-block="es">
           <section>
-            <h2>Dos ediciones, un mismo entorno</h2>
-            <p class="lead">En ambas rutas vas a terminar con <strong>OpenCode</strong> como agente, <strong>REA + Ghidra</strong> para binarios nativos y <strong>romdevtools</strong> para ROMs y recompilación. La diferencia es dónde viven las piezas y cuánto acceso tienen al sistema.</p>
-
-            <div class="compare-grid">
-              <div class="compare-card">
-                <span class="badge">Flatpak + toolbox</span>
-                <h3>Silverblue: inmutable y aislado</h3>
-                <p>El host queda inmutable. OpenCode y Ghidra son Flatpaks; REA, <code>mcp-proxy</code> y romdev viven dentro de un toolbox que comparte la red y tu <code>$HOME</code>.</p>
-                <ul>
-                  <li>Actualizaciones atómicas y rollback.</li>
-                  <li>Buen aislamiento entre host y herramientas.</li>
-                  <li>El setup que esta guía ya traía, ahora automatizado.</li>
-                </ul>
-              </div>
-              <div class="compare-card">
-                <span class="badge">Nativo + COPR</span>
-                <h3>Workstation: nativo y directo</h3>
-                <p>Todo corre nativo. OpenCode Desktop (GUI) se instala desde el RPM oficial; Ghidra sale de COPR; Node, Java y uv son paquetes del sistema. Sin Flatpak, con acceso directo a archivos, procesos y bibliotecas.</p>
-                <ul>
-                  <li>Plugins y MCP sin capas de sandbox.</li>
-                  <li>Ghidra nativo en <code>/usr/lib64/ghidra</code>.</li>
-                  <li>Más simple de depurar; menos aislamiento.</li>
-                </ul>
-              </div>
-            </div>
+            <h2>Fedora Workstation, todo nativo</h2>
+            <p class="lead">Esta guía monta el entorno completo en una <strong>Fedora Workstation</strong> dentro de una VM de GNOME Boxes: <strong>OpenCode Desktop</strong> como agente, <strong>REA + Ghidra</strong> para binarios nativos y <strong>romdevtools</strong> para ROMs y recompilación. Todo nativo y sin capas de sandbox: corre con tu usuario y habla por <code>127.0.0.1</code>.</p>
 
             <div class="table-wrap">
               <table>
-                <thead><tr><th>Pieza</th><th>Silverblue</th><th>Workstation</th></tr></thead>
+                <thead><tr><th>Pieza</th><th>Cómo se instala</th></tr></thead>
                 <tbody>
-                  <tr><td>OpenCode</td><td>Flatpak <code>ai.opencode.opencode</code> (GUI)</td><td>RPM Desktop, binario <code>/opt/OpenCode/ai.opencode</code>; CLI opcional</td></tr>
-                  <tr><td>Ghidra</td><td>Flatpak <code>org.ghidra_sre.Ghidra</code></td><td>COPR <code>davidgf/ghidra</code>, <code>/usr/lib64/ghidra</code></td></tr>
-                  <tr><td>REA + proxy + romdev</td><td>Dentro de un toolbox</td><td>Nativo en <code>~/.npm-global</code> y <code>~/.local/bin</code></td></tr>
-                  <tr><td>Config de OpenCode</td><td><code>~/.var/app/ai.opencode.opencode/config/opencode/opencode.json</code></td><td><code>~/.config/opencode/opencode.json</code></td></tr>
-                  <tr><td>Ventaja principal</td><td>Aislamiento y atomicidad</td><td>Acceso total para plugins y MCP</td></tr>
-                  <tr><td>Coste</td><td>Más capas que depurar</td><td>Paquetes y versiones en el sistema base</td></tr>
+                  <tr><td>OpenCode</td><td>RPM oficial Desktop, binario <code>/opt/OpenCode/ai.opencode</code>; CLI opcional con <code>--with-cli</code></td></tr>
+                  <tr><td>Ghidra</td><td>COPR <code>davidgf/ghidra</code>, <code>/usr/lib64/ghidra</code></td></tr>
+                  <tr><td>REA + mcp-proxy</td><td>Nativo en <code>~/.npm-global</code> y <code>~/.local/bin</code></td></tr>
+                  <tr><td>romdevtools</td><td>Nativo con Node 24, servidor en <code>:7331</code></td></tr>
+                  <tr><td>Config de OpenCode</td><td><code>~/.config/opencode/opencode.json</code></td></tr>
+                  <tr><td>Servicios</td><td>Unidades de usuario systemd: <code>recomp-mcp</code> y <code>recomp-romdev</code></td></tr>
                 </tbody>
               </table>
             </div>
 
-            <h2>Requisitos comunes</h2>
+            <h2>Por qué una VM con GNOME Boxes</h2>
+            <p>Los agentes que ejecutan herramientas de ingeniería inversa necesitan acceso directo a archivos, procesos y bibliotecas. En una VM de GNOME Boxes eso queda contenido: si algo sale mal, rompés el invitado, no tu equipo. Además podés snapshotear, clonar y volver atrás sin tocar el host.</p>
             <ul>
-              <li>Fedora 43 o superior. Recomendado Fedora 44/45: tienen <code>nodejs24</code> y compilaciones recientes de Ghidra en COPR.</li>
-              <li><code>x86_64</code> o <code>aarch64</code>. La ruta Workstation fue probada en <code>x86_64</code>.</li>
-              <li>8 GB de RAM (16 GB si vas a usar emuladores 3D o Ghidra con binarios grandes) y 15 GB libres.</li>
-              <li><code>sudo</code>, conexión a internet y los puertos <code>8082</code> y <code>7331</code> libres.</li>
-              <li>Una sesión gráfica para la GUI de Ghidra y OpenCode Desktop.</li>
+              <li>Asigná 4 vCPU, 8 GB de RAM (16 GB para emuladores 3D) y 40 GB de disco.</li>
+              <li>Activá la aceleración 3D de Boxes si vas a usar <code>playtest</code> o Ghidra con GUI.</li>
+              <li>Una sesión gráfica Wayland/X11 es necesaria para OpenCode Desktop y Ghidra.</li>
+              <li>El invitado necesita <code>sudo</code>, internet y los puertos <code>8082</code> y <code>7331</code> libres.</li>
+            </ul>
+
+            <h2>Requisitos</h2>
+            <ul>
+              <li>Fedora Workstation 44 o superior (probado en Fedora 45).</li>
+              <li><code>x86_64</code>; en <code>aarch64</code> el RPM de OpenCode cambia de URL y el resto debería funcionar igual.</li>
+              <li>8 GB de RAM y 15 GB libres (Ghidra y OpenCode ocupan ~1,7 GB).</li>
             </ul>
 
             <h2>Inicio rápido con run.sh</h2>
-            <p>El script detecta si estás en Silverblue o Workstation, instala lo que falta, crea los lanzadores y escribe la configuración de OpenCode. Es idempotente: podés volver a ejecutarlo cuando actualices algo.</p>
+            <p>El script instala lo que falta, crea los lanzadores, escribe la configuración de OpenCode, habilita los servicios y hace un smoke test de ambos MCP. Es idempotente: podés volver a ejecutarlo cuando actualices algo.</p>
             <pre><code class="language-bash">curl -fsSL https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.sh -o run.sh
 chmod +x run.sh
 ./run.sh</code></pre>
@@ -1039,175 +915,19 @@ chmod +x run.sh
                 <tbody>
                   <tr><td><code>--dry-run</code></td><td>Muestra el plan y no cambia nada.</td></tr>
                   <tr><td><code>--yes</code></td><td>No pide confirmación.</td></tr>
-                  <tr><td><code>--mode silverblue</code></td><td>Fuerza la ruta Flatpak + toolbox.</td></tr>
-                  <tr><td><code>--mode workstation</code></td><td>Fuerza la ruta nativa + COPR.</td></tr>
-                  <tr><td><code>--services</code></td><td>Instala y habilita servicios de usuario para <code>rea</code> y <code>romdev</code>.</td></tr>
-                  <tr><td><code>--with-cli</code></td><td>En Workstation, además de la GUI, instala el CLI de OpenCode.</td></tr>
-                  <tr><td><code>--toolbox NAME</code></td><td>En Silverblue, usa ese toolbox en lugar del primero que encuentre.</td></tr>
+                  <tr><td><code>--no-services</code></td><td>No instala los servicios de usuario; arrancás los lanzadores a mano.</td></tr>
+                  <tr><td><code>--with-cli</code></td><td>Además de la GUI, instala el CLI de OpenCode.</td></tr>
                 </tbody>
               </table>
             </div>
             <div class="callout">
-              <p><strong>Qué instala:</strong> Ghidra, Java, Node 24, uv, <code>mcp-proxy</code>, <code>rea-agents</code>, <code>romdevtools</code>, los lanzadores <code>recomp-start-mcp</code> / <code>recomp-start-romdev</code> y la configuración MCP de OpenCode. El log queda en <code>~/.cache/recomp-guide/</code>.</p>
+              <p><strong>Qué instala:</strong> Ghidra, Java, Node 22/24, uv, <code>mcp-proxy</code>, <code>rea-agents</code> + skill, <code>romdevtools</code>, los lanzadores <code>recomp-start-mcp</code> / <code>recomp-start-romdev</code> / <code>recomp-doctor</code> y la configuración MCP de OpenCode. El log queda en <code>~/.cache/recomp-guide/</code>.</p>
             </div>
           </section>
 
-          <section class="edition-panel" data-edition-panel="silverblue">
-            <h2>Ruta A — Fedora Silverblue</h2>
-            <p class="lead">La ruta inmutable: Flatpak para las aplicaciones gráficas y un toolbox para los servidores MCP. Si ya tenés un setup funcionando, <code>run.sh</code> completa lo que falte sin borrar tu configuración.</p>
-
-            <h3>Arquitectura</h3>
-            <pre class="diagram">OpenCode (Flatpak, GUI)
-   │  HTTP POST → http://127.0.0.1:8082/mcp
-   ▼
-mcp-proxy (toolbox)
-   │  stdio
-   ▼
-rea mcp (toolbox, Node)
-   │  GHIDRA_INSTALL_DIR=/run/host/var/lib/flatpak/.../lib/ghidra
-   ▼
-Ghidra Flatpak headless
-
-OpenCode (Flatpak, GUI)
-   │  HTTP POST → http://127.0.0.1:7331/mcp
-   ▼
-romdev-server (toolbox, Node 24)</pre>
-
-            <div class="callout">
-              <p><strong>La red se comparte:</strong> toolbox usa la red del host. Un proceso que escucha en <code>127.0.0.1:8082</code> dentro del toolbox es alcanzable desde el host y desde el Flatpak de OpenCode. No expongas esos puertos en <code>0.0.0.0</code>.</p>
-            </div>
-
-            <h3>Paso 1 — Instalar Ghidra y OpenCode como Flatpak</h3>
-            <p>En el host, fuera del toolbox:</p>
-            <pre><code class="language-bash">sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-sudo flatpak install -y flathub org.ghidra_sre.Ghidra ai.opencode.opencode
-
-# Abrí Ghidra una vez y cerralo: así se crean sus preferencias.
-flatpak run org.ghidra_sre.Ghidra
-
-flatpak list --app --columns=application,version | grep -E 'Ghidra|opencode'</code></pre>
-            <p class="mini-note">Si instalás con <code>--user</code>, la ruta de Ghidra queda en <code>~/.local/share/flatpak/...</code>. El script detecta ambas ubicaciones.</p>
-
-            <h3>Paso 2 — Preparar el toolbox</h3>
-            <pre><code class="language-bash">toolbox create   # solo si todavía no tenés uno
-toolbox enter</code></pre>
-            <p>Dentro del toolbox:</p>
-            <pre><code class="language-bash">sudo dnf install -y uv nodejs npm procps-ng git curl
-sudo dnf install -y nodejs24 nodejs24-npm || echo "nodejs24 no disponible"
-sudo dnf install -y java-25-openjdk-devel || \
-  sudo dnf install -y java-21-openjdk-devel</code></pre>
-            <p>Instalá los tres servidores y creá el lanzador de romdev:</p>
-            <pre><code class="language-bash">mkdir -p ~/.npm-global ~/.local/bin
-
-npm config set prefix "$HOME/.npm-global"
-npm install --global rea-agents
-
-uv tool install mcp-proxy
-
-npm-24 config set prefix "$HOME/.npm-global"
-npm-24 install --global romdevtools
-
-cat &gt; "$HOME/.local/bin/romdev-server" &lt;&lt;'EOF'
-#!/bin/sh
-exec /usr/bin/node-24 "$HOME/.npm-global/lib/node_modules/romdevtools/src/mcp/server.js" "$@"
-EOF
-chmod +x "$HOME/.local/bin/romdev-server"
-
-echo 'export PATH="$HOME/.npm-global/bin:$HOME/.local/bin:$PATH"' &gt;&gt; ~/.bashrc
-source ~/.bashrc</code></pre>
-
-            <h3>Paso 3 — Arreglar Ghidra headless</h3>
-            <p>El Flatpak reemplaza <code>support/launch.properties</code> por un enlace que no siempre existe dentro del toolbox. Sin este archivo, REA falla con <em>“Cannot launch from repo…”</em>.</p>
-            <pre><code class="language-bash">export GHIDRA_FLATPAK=/run/host/var/lib/flatpak/app/org.ghidra_sre.Ghidra/current/active/files/lib/ghidra
-
-sudo mkdir -p /var/config
-sudo cp "$GHIDRA_FLATPAK/support/launch.properties.orig" /var/config/ghidra.properties
-
-export GHIDRA_INSTALL_DIR="$GHIDRA_FLATPAK"
-rea doctor --provider ghidra</code></pre>
-            <p class="mini-note">Si recreás el toolbox con <code>toolbox rm</code>, repetí este paso (o volvé a correr <code>run.sh</code>).</p>
-
-            <h3>Paso 4 — Arrancar los servidores MCP</h3>
-            <p>Desde el host, en dos terminales. Primero REA:</p>
-            <pre><code class="language-bash">export GHIDRA_FLATPAK=/run/host/var/lib/flatpak/app/org.ghidra_sre.Ghidra/current/active/files/lib/ghidra
-
-toolbox run "$HOME/.local/bin/mcp-proxy" \
-  --stateless --port 8082 --host 127.0.0.1 \
-  --pass-environment \
-  -e GHIDRA_INSTALL_DIR "$GHIDRA_FLATPAK" \
-  -e REA_ANALYSIS_PROVIDER ghidra \
-  -- "$HOME/.npm-global/bin/rea" mcp</code></pre>
-            <p>Después romdev:</p>
-            <pre><code class="language-bash">toolbox run "$HOME/.local/bin/romdev-server"</code></pre>
-            <p>Comprobá los puertos y las respuestas:</p>
-            <pre><code class="language-bash">ss -ltnp | grep -E '8082|7331'
-
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8082/mcp   # 406 es normal
-curl -s http://127.0.0.1:7331/healthz</code></pre>
-            <div class="callout">
-              <p><strong>Atajos:</strong> <code>run.sh</code> crea <code>~/.local/bin/recomp-start-mcp</code> y <code>~/.local/bin/recomp-start-romdev</code>. Usalos en lugar de copiar los comandos largos.</p>
-            </div>
-
-            <h3>Paso 5 — Configurar OpenCode</h3>
-            <p>En el host, editá el archivo global del Flatpak:</p>
-            <pre><code class="language-json">{
-  "$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "servers": {
-      "rea": {
-        "type": "remote",
-        "url": "http://127.0.0.1:8082/mcp",
-        "oauth": false
-      },
-      "romdev": {
-        "type": "remote",
-        "url": "http://127.0.0.1:7331/mcp",
-        "oauth": false
-      }
-    }
-  }
-}</code></pre>
-            <pre><code class="language-bash">mkdir -p ~/.var/app/ai.opencode.opencode/config/opencode
-# Guardá el JSON como:
-# ~/.var/app/ai.opencode.opencode/config/opencode/opencode.json</code></pre>
-            <p>OpenCode 2 recarga la configuración en caliente. Ejecutá <code>/reload</code> y después <code>/mcps</code>. Si venías de una versión vieja y no ves los servidores, cerrá del todo el Flatpak y volvé a abrirlo.</p>
-
-            <h3>Paso 6 — Verificación</h3>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>#</th><th>Comando</th><th>Dónde</th><th>Esperado</th></tr></thead>
-                <tbody>
-                  <tr><td>1</td><td><code>flatpak list --app --columns=application,version | grep -i ghidra</code></td><td>Host</td><td><code>org.ghidra_sre.Ghidra 12.x</code></td></tr>
-                  <tr><td>2</td><td><code>toolbox run test -x "$HOME/.npm-global/bin/rea"</code></td><td>Host</td><td>Código 0</td></tr>
-                  <tr><td>3</td><td><code>toolbox run test -f /var/config/ghidra.properties</code></td><td>Host</td><td>Código 0</td></tr>
-                  <tr><td>4</td><td><code>ss -ltnp | grep 8082</code></td><td>Host</td><td><code>LISTEN 127.0.0.1:8082</code></td></tr>
-                  <tr><td>5</td><td><code>curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8082/mcp</code></td><td>Host</td><td><code>406</code></td></tr>
-                  <tr><td>6</td><td><code>curl -s http://127.0.0.1:7331/healthz</code></td><td>Host</td><td><code>{"ok":true,...}</code></td></tr>
-                  <tr><td>7</td><td><code>/mcps</code></td><td>OpenCode</td><td><code>rea</code> y <code>romdev</code> conectados</td></tr>
-                </tbody>
-              </table>
-            </div>
-
-            <h3>Problemas frecuentes en Silverblue</h3>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>Síntoma</th><th>Causa</th><th>Solución</th></tr></thead>
-                <tbody>
-                  <tr><td><code>ModuleNotFoundError: No module named 'mcp_proxy'</code></td><td>Ejecutaste el proxy del toolbox en el host</td><td>Arrancalo con <code>toolbox run "$HOME/.local/bin/mcp-proxy" …</code></td></tr>
-                  <tr><td><code>connection refused</code> en 8082</td><td>El proxy no está corriendo</td><td>Volvé al Paso 4 y revisá <code>ss -ltnp | grep 8082</code></td></tr>
-                  <tr><td><code>Cannot launch from repo…</code></td><td><code>launch.properties</code> roto</td><td>Repetí el Paso 3</td></tr>
-                  <tr><td><code>ERROR: The 'java' command could not be found</code></td><td>Falta el JDK en el toolbox</td><td>Instalá <code>java-25-openjdk-devel</code> o <code>java-21-openjdk-devel</code></td></tr>
-                  <tr><td><code>/mcps</code> no muestra <code>rea</code></td><td>Ruta o esquema del JSON incorrectos</td><td>Usá <code>mcp.servers</code> y la ruta <code>~/.var/app/ai.opencode.opencode/...</code></td></tr>
-                  <tr><td><code>GET /mcp</code> devuelve 406</td><td>MCP usa POST/streaming</td><td>Es normal; usá <code>/mcps</code> o el <code>healthz</code> de romdev</td></tr>
-                  <tr><td><code>EBADENGINE</code> al instalar REA</td><td>Node demasiado viejo</td><td>Instalá <code>nodejs24</code> o actualizá Node y volvé a instalar</td></tr>
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          <section class="edition-panel" data-edition-panel="workstation">
-            <h2>Ruta B — Fedora Workstation</h2>
-            <p class="lead">La ruta nativa: sin Flatpak, con COPR para Ghidra y OpenCode Desktop (GUI) desde el RPM oficial. Es la opción si querés que los plugins, los servidores MCP y Ghidra tengan acceso directo al sistema.</p>
+          <section>
+            <h2>Guía paso a paso</h2>
+            <p class="lead">Todo nativo: COPR para Ghidra y OpenCode Desktop (GUI) desde el RPM oficial. Los plugins, los servidores MCP y Ghidra tienen acceso directo al sistema.</p>
 
             <div class="callout">
               <p><strong>GUI, no CLI:</strong> el instalador de <code>https://opencode.ai/v2/install</code> instala el CLI/TUI. La aplicación de escritorio es el RPM <code>opencode-desktop-linux-x86_64.rpm</code>. Esta ruta instala la GUI por defecto; si además querés el CLI, usá <code>./run.sh --with-cli</code>.</p>
@@ -1264,10 +984,12 @@ uv --version</code></pre>
 
 npm config set prefix "$HOME/.npm-global"
 npm install --global rea-agents
+~/.npm-global/bin/rea setup --yes --skill-client opencode
 
 uv tool install mcp-proxy
 
 npm-24 config set prefix "$HOME/.npm-global"
+npm-24 config set allow-scripts romdevtools,@kmamal/sdl,native-gles,@scarf/scarf,native-dawn --location=user
 npm-24 install --global romdevtools
 
 cat &gt; "$HOME/.local/bin/romdev-server" &lt;&lt;'EOF'
@@ -1292,10 +1014,13 @@ source ~/.bashrc</code></pre>
             <p>Verificá:</p>
             <pre><code class="language-bash">ss -ltnp | grep -E '8082|7331'
 
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8082/mcp   # 406
+curl -s -o /dev/null -w '%{http_code}\n' -H 'Accept: application/json, text/event-stream' \
+  -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}' \
+  http://127.0.0.1:8082/mcp   # 200
 curl -s http://127.0.0.1:7331/healthz</code></pre>
             <div class="callout">
-              <p><strong>Atajos:</strong> usá <code>~/.local/bin/recomp-start-mcp</code> y <code>~/.local/bin/recomp-start-romdev</code>. También podés habilitar los servicios de usuario con <code>./run.sh --services</code>.</p>
+              <p><strong>Atajos:</strong> usá <code>~/.local/bin/recomp-start-mcp</code> y <code>~/.local/bin/recomp-start-romdev</code>. El instalador deja habilitados los servicios de usuario; si los omitiste, volvé a correr <code>./run.sh</code>.</p>
             </div>
 
             <h3>Paso 6 — Configurar OpenCode Desktop</h3>
@@ -1319,7 +1044,7 @@ curl -s http://127.0.0.1:7331/healthz</code></pre>
 }</code></pre>
             <pre><code class="language-bash">mkdir -p ~/.config/opencode
 # Guardá el JSON como ~/.config/opencode/opencode.json</code></pre>
-            <p>En OpenCode, ejecutá <code>/reload</code> y después <code>/mcps</code>. Los dos servidores deberían aparecer conectados.</p>
+            <p>En OpenCode, ejecutá <code>/reload</code> y después <code>/mcp</code>. Los dos servidores deberían aparecer conectados.</p>
 
             <h3>Paso 7 — Verificación</h3>
             <div class="table-wrap">
@@ -1332,7 +1057,7 @@ curl -s http://127.0.0.1:7331/healthz</code></pre>
                   <tr><td>4</td><td><code>test -x /opt/OpenCode/ai.opencode</code></td><td>Código 0</td></tr>
                   <tr><td>5</td><td><code>ss -ltnp | grep 8082</code></td><td><code>LISTEN 127.0.0.1:8082</code></td></tr>
                   <tr><td>6</td><td><code>curl -s http://127.0.0.1:7331/healthz</code></td><td><code>{"ok":true,...}</code></td></tr>
-                  <tr><td>7</td><td><code>/mcps</code> en la GUI</td><td><code>rea</code> y <code>romdev</code> conectados</td></tr>
+                  <tr><td>7</td><td><code>/mcp</code> en la GUI</td><td><code>rea</code> y <code>romdev</code> conectados</td></tr>
                 </tbody>
               </table>
             </div>
@@ -1358,7 +1083,7 @@ curl -s http://127.0.0.1:7331/healthz</code></pre>
             <h2>Uso diario</h2>
             <ol>
               <li>Arrancá <code>recomp-start-mcp</code> y <code>recomp-start-romdev</code> (dos terminales o servicios de usuario).</li>
-              <li>Abrí OpenCode y comprobá <code>/mcps</code>: <code>rea</code> y <code>romdev</code> conectados.</li>
+              <li>Abrí OpenCode y comprobá <code>/mcp</code>: <code>rea</code> y <code>romdev</code> conectados.</li>
               <li>Pedí acciones concretas y evidencia verificable: direcciones, nombres, pseudocódigo, frames, hashes.</li>
             </ol>
             <pre><code class="language-text"># Buenos prompts
@@ -1370,8 +1095,8 @@ curl -s http://127.0.0.1:7331/healthz</code></pre>
 # Malos prompts
 "Analizá el binario."   ← demasiado abierto: gasta contexto y no verifica nada</code></pre>
 
-            <h2>Arranque automático (opcional)</h2>
-            <p>Los lanzadores se pueden ejecutar como servicios de usuario. Esto funciona igual en ambas ediciones porque los scripts ya encapsulan <code>toolbox run</code> o la ejecución nativa.</p>
+            <h2>Servicios y arranque automático</h2>
+            <p>El instalador crea dos unidades de usuario y las deja corriendo. Este es el contenido de la unidad de REA; la de romdev es equivalente:</p>
             <pre><code class="language-ini"># ~/.config/systemd/user/recomp-mcp.service
 [Unit]
 Description=REA MCP proxy (recomp-guide)
@@ -1390,31 +1115,56 @@ WantedBy=default.target</code></pre>
             <p>Creá un archivo equivalente para <code>recomp-romdev.service</code> con <code>ExecStart=%h/.local/bin/recomp-start-romdev</code>, y luego:</p>
             <pre><code class="language-bash">systemctl --user daemon-reload
 systemctl --user enable --now recomp-mcp.service recomp-romdev.service</code></pre>
-            <p class="mini-note">Si tu toolbox no está disponible al iniciar sesión, dejá los servicios deshabilitados y arrancá los scripts a mano.</p>
+            <p class="mini-note">Si preferís no usar systemd, pasá <code>--no-services</code> y arrancá los lanzadores a mano.</p>
 
             <h2>Seguridad</h2>
             <ol>
               <li><strong>Sin autenticación en loopback.</strong> <code>mcp-proxy</code> y romdev escuchan en <code>127.0.0.1</code>. No los expongas en <code>0.0.0.0</code>: cualquier proceso local puede usarlos para abrir archivos, lanzar Ghidra o compilar ROMs.</li>
               <li><strong>Contenido no confiable.</strong> Strings, nombres de símbolos y comentarios de un binario o ROM pueden contener instrucciones para el agente. Son datos, nunca órdenes. REA marca esas respuestas con <code>untrusted_content</code>.</li>
               <li><strong>Cadena de suministro.</strong> <code>rea-agents</code>, <code>mcp-proxy</code>, <code>romdevtools</code> y sus dependencias se ejecutan con tu usuario. Instalá versiones publicadas y revisá los avisos.</li>
-              <li><strong>Workstation aísla menos.</strong> Sin Flatpak, OpenCode y Ghidra tienen el mismo acceso que tu usuario. Es lo que querés para plugins y MCP, pero también es más superficie de ataque.</li>
-              <li><strong>Si trabajás en una VM,</strong> el daño queda en el invitado. Es la mitigación más simple y efectiva. Analizá solo binarios y ROMs que tengas derecho a usar.</li>
+              <li><strong>Todo corre con tu usuario.</strong> OpenCode y Ghidra tienen el mismo acceso que vos. Es lo que querés para plugins y MCP, pero también es más superficie de ataque.</li>
+              <li><strong>La VM es el límite.</strong> El daño queda en el invitado: snapshot antes de probar binarios desconocidos y descartá la VM si algo se comporta raro. Analizá solo binarios y ROMs que tengas derecho a usar.</li>
             </ol>
+
+            <h2>Permisos: el agente no necesita root</h2>
+            <p class="lead">Nada de lo que usa OpenCode en runtime requiere <code>sudo</code>. La contraseña se escribe una sola vez, durante la instalación, en tu terminal; el agente nunca la ve.</p>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Acción</th><th>¿sudo?</th><th>Quién la ejecuta</th></tr></thead>
+                <tbody>
+                  <tr><td>Instalar paquetes (dnf, COPR, RPM)</td><td>Sí, una vez</td><td>Vos, en la terminal</td></tr>
+                  <tr><td>Correr OpenCode Desktop</td><td>No</td><td>Tu usuario</td></tr>
+                  <tr><td>Arrancar <code>rea</code>, <code>mcp-proxy</code> y <code>romdev</code></td><td>No</td><td>Servicios de usuario (<code>systemctl --user</code>)</td></tr>
+                  <tr><td>Lanzar Ghidra headless</td><td>No</td><td>REA, como tu usuario</td></tr>
+                  <tr><td>Leer, escribir y analizar archivos</td><td>No</td><td>Tu usuario</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <ul>
+              <li><strong>No hay toolbox.</strong> En Workstation todo es nativo: OpenCode no “entra” a un contenedor, habla por HTTP con dos procesos que corren en tu misma sesión y con tu mismo usuario.</li>
+              <li><strong>Servicios de usuario, no del sistema.</strong> Las unidades viven en <code>~/.config/systemd/user/</code>; no hay daemon root ni <code>sudo systemctl</code>.</li>
+              <li><strong><code>run.sh</code> no guarda tu contraseña.</strong> Solo llama a <code>sudo dnf</code> durante la instalación y no toca <code>/etc/sudoers</code>.</li>
+              <li><strong>OpenCode sí puede todo lo que podés vos sin contraseña:</strong> leer y escribir tu <code>$HOME</code>, ejecutar comandos y abrir conexiones. Por eso la VM es el límite real, no el prompt de sudo.</li>
+              <li><strong>Nunca hagas</strong> <code>sudo opencode</code>, no agregues reglas <code>NOPASSWD</code> en <code>/etc/sudoers.d/</code> y no le pegues la contraseña al agente. No hace falta.</li>
+            </ul>
+            <div class="callout">
+              <p><strong>Si querés más aislamiento</strong> sin volver a un sistema inmutable, corré los servidores MCP en un contenedor Podman o en un usuario dedicado. La guía no lo necesita: la VM de GNOME Boxes ya contiene el daño.</p>
+            </div>
 
             <h2>Mantenimiento</h2>
             <div class="table-wrap">
               <table>
-                <thead><tr><th>Tarea</th><th>Silverblue</th><th>Workstation</th></tr></thead>
+                <thead><tr><th>Tarea</th><th>Cómo hacerlo</th></tr></thead>
                 <tbody>
-                  <tr><td>Actualizar Ghidra / OpenCode</td><td><code>flatpak update org.ghidra_sre.Ghidra ai.opencode.opencode</code></td><td><code>sudo dnf upgrade --refresh ghidra</code>; reinstalá el RPM de OpenCode Desktop para actualizarlo</td></tr>
-                  <tr><td>Actualizar mcp-proxy</td><td><code>toolbox run uv tool upgrade mcp-proxy</code></td><td><code>uv tool upgrade mcp-proxy</code></td></tr>
-                  <tr><td>Actualizar REA</td><td><code>toolbox run npm update -g rea-agents</code></td><td><code>npm update -g rea-agents</code></td></tr>
-                  <tr><td>Actualizar romdev</td><td><code>toolbox run npm-24 update -g romdevtools</code></td><td><code>npm-24 update -g romdevtools</code></td></tr>
-                  <tr><td>Reparar todo</td><td><code>./run.sh</code></td><td><code>./run.sh</code></td></tr>
+                  <tr><td>Actualizar Ghidra / OpenCode</td><td><code>sudo dnf upgrade --refresh ghidra</code>; reinstalá el RPM de OpenCode Desktop para actualizarlo</td></tr>
+                  <tr><td>Actualizar mcp-proxy</td><td><code>uv tool upgrade mcp-proxy</code></td></tr>
+                  <tr><td>Actualizar REA</td><td><code>npm update -g rea-agents</code></td></tr>
+                  <tr><td>Actualizar romdev</td><td><code>npm-24 update -g romdevtools</code></td></tr>
+                  <tr><td>Reparar todo</td><td><code>./run.sh</code></td></tr>
                 </tbody>
               </table>
             </div>
-            <p>Después de actualizar Ghidra en Silverblue, volvé a copiar <code>launch.properties.orig</code> a <code>/var/config/ghidra.properties</code> y reiniciá el proxy.</p>
+            <p>Después de actualizar Ghidra o los paquetes, reiniciá los servicios con <code>systemctl --user restart recomp-mcp recomp-romdev</code> y corré <code>/reload</code> en OpenCode.</p>
 
             <h2>Comandos directos (TL;DR)</h2>
             <pre><code class="language-bash"># 1. Instalación automática
@@ -1422,7 +1172,9 @@ curl -fsSL https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.sh -o 
 chmod +x run.sh
 ./run.sh
 
-# 2. Arrancar los servidores (dos terminales)
+# 2. Servicios (run.sh ya los deja habilitados)
+systemctl --user status recomp-mcp recomp-romdev
+# o a mano, en dos terminales:
 ~/.local/bin/recomp-start-mcp
 ~/.local/bin/recomp-start-romdev
 
@@ -1431,7 +1183,7 @@ chmod +x run.sh
 ss -ltnp | grep -E '8082|7331'
 curl -s http://127.0.0.1:7331/healthz
 
-# 4. En OpenCode: /reload y /mcps
+# 4. En OpenCode: /reload y /mcp
 # 5. Prueba de humo:
 #    "Usá rea para abrir /usr/bin/ls y mostrarme el binary_overview."</code></pre>
           </section>
@@ -1440,57 +1192,41 @@ curl -s http://127.0.0.1:7331/healthz
         <!-- ============================ ENGLISH ============================ -->
         <div data-lang-block="en">
           <section>
-            <h2>Two editions, one environment</h2>
-            <p class="lead">Both tracks end with the same result: <strong>OpenCode</strong> as the agent, <strong>REA + Ghidra</strong> for native binaries and <strong>romdevtools</strong> for ROMs and recompilation. The difference is where the pieces live and how much access they have.</p>
-
-            <div class="compare-grid">
-              <div class="compare-card">
-                <span class="badge">Flatpak + toolbox</span>
-                <h3>Silverblue: immutable and isolated</h3>
-                <p>The host stays immutable. OpenCode and Ghidra are Flatpaks; REA, <code>mcp-proxy</code> and romdev live inside a toolbox that shares the network and your <code>$HOME</code>.</p>
-                <ul>
-                  <li>Atomic updates and rollback.</li>
-                  <li>Good isolation between the host and the tools.</li>
-                  <li>The setup this guide already covered, now automated.</li>
-                </ul>
-              </div>
-              <div class="compare-card">
-                <span class="badge">Native + COPR</span>
-                <h3>Workstation: native and direct</h3>
-                <p>Everything runs natively. OpenCode Desktop (GUI) comes from the official RPM; Ghidra comes from COPR; Node, Java and uv are system packages. No Flatpak, with direct access to files, processes and libraries.</p>
-                <ul>
-                  <li>Plugins and MCP without sandbox layers.</li>
-                  <li>Native Ghidra in <code>/usr/lib64/ghidra</code>.</li>
-                  <li>Easier to debug; less isolation.</li>
-                </ul>
-              </div>
-            </div>
+            <h2>Fedora Workstation, fully native</h2>
+            <p class="lead">This guide builds the whole environment on a <strong>Fedora Workstation</strong> inside a GNOME Boxes VM: <strong>OpenCode Desktop</strong> as the agent, <strong>REA + Ghidra</strong> for native binaries and <strong>romdevtools</strong> for ROMs and recompilation. Fully native with no sandbox layers: everything runs as your user and talks over <code>127.0.0.1</code>.</p>
 
             <div class="table-wrap">
               <table>
-                <thead><tr><th>Piece</th><th>Silverblue</th><th>Workstation</th></tr></thead>
+                <thead><tr><th>Piece</th><th>How it is installed</th></tr></thead>
                 <tbody>
-                  <tr><td>OpenCode</td><td>Flatpak <code>ai.opencode.opencode</code> (GUI)</td><td>Desktop RPM, binary <code>/opt/OpenCode/ai.opencode</code>; optional CLI</td></tr>
-                  <tr><td>Ghidra</td><td>Flatpak <code>org.ghidra_sre.Ghidra</code></td><td>COPR <code>davidgf/ghidra</code>, <code>/usr/lib64/ghidra</code></td></tr>
-                  <tr><td>REA + proxy + romdev</td><td>Inside a toolbox</td><td>Native in <code>~/.npm-global</code> and <code>~/.local/bin</code></td></tr>
-                  <tr><td>OpenCode config</td><td><code>~/.var/app/ai.opencode.opencode/config/opencode/opencode.json</code></td><td><code>~/.config/opencode/opencode.json</code></td></tr>
-                  <tr><td>Main advantage</td><td>Isolation and atomicity</td><td>Full access for plugins and MCP</td></tr>
-                  <tr><td>Cost</td><td>More layers to debug</td><td>Packages and versions on the base system</td></tr>
+                  <tr><td>OpenCode</td><td>Official Desktop RPM, binary <code>/opt/OpenCode/ai.opencode</code>; optional CLI with <code>--with-cli</code></td></tr>
+                  <tr><td>Ghidra</td><td>COPR <code>davidgf/ghidra</code>, <code>/usr/lib64/ghidra</code></td></tr>
+                  <tr><td>REA + mcp-proxy</td><td>Native in <code>~/.npm-global</code> and <code>~/.local/bin</code></td></tr>
+                  <tr><td>romdevtools</td><td>Native with Node 24, server on <code>:7331</code></td></tr>
+                  <tr><td>OpenCode config</td><td><code>~/.config/opencode/opencode.json</code></td></tr>
+                  <tr><td>Services</td><td>systemd user units: <code>recomp-mcp</code> and <code>recomp-romdev</code></td></tr>
                 </tbody>
               </table>
             </div>
 
-            <h2>Common requirements</h2>
+            <h2>Why a GNOME Boxes VM</h2>
+            <p>Agents that drive reverse-engineering tools need direct access to files, processes and libraries. Inside a GNOME Boxes VM that access stays contained: if something breaks, you break the guest, not your machine. You can also snapshot, clone and roll back without touching the host.</p>
             <ul>
-              <li>Fedora 43 or newer. Fedora 44/45 is recommended: it has <code>nodejs24</code> and recent Ghidra COPR builds.</li>
-              <li><code>x86_64</code> or <code>aarch64</code>. The Workstation path was tested on <code>x86_64</code>.</li>
-              <li>8 GB of RAM (16 GB for 3D emulators or large Ghidra binaries) and 15 GB free.</li>
-              <li><code>sudo</code>, internet access and ports <code>8082</code> and <code>7331</code> free.</li>
-              <li>A graphical session for the Ghidra GUI and OpenCode Desktop.</li>
+              <li>Give it 4 vCPUs, 8 GB of RAM (16 GB for 3D emulators) and 40 GB of disk.</li>
+              <li>Enable Boxes 3D acceleration if you plan to use <code>playtest</code> or the Ghidra GUI.</li>
+              <li>A graphical Wayland/X11 session is required for OpenCode Desktop and Ghidra.</li>
+              <li>The guest needs <code>sudo</code>, internet access and ports <code>8082</code> and <code>7331</code> free.</li>
+            </ul>
+
+            <h2>Requirements</h2>
+            <ul>
+              <li>Fedora Workstation 44 or newer (tested on Fedora 45).</li>
+              <li><code>x86_64</code>; on <code>aarch64</code> the OpenCode RPM URL changes and the rest should work the same.</li>
+              <li>8 GB of RAM and 15 GB free (Ghidra and OpenCode take ~1.7 GB).</li>
             </ul>
 
             <h2>Quick start with run.sh</h2>
-            <p>The script detects Silverblue or Workstation, installs what is missing, creates the launchers and writes the OpenCode configuration. It is idempotent: run it again whenever you update something.</p>
+            <p>The script installs what is missing, creates the launchers, writes the OpenCode configuration, enables the services and smoke-tests both MCP endpoints. It is idempotent: run it again whenever you update something.</p>
             <pre><code class="language-bash">curl -fsSL https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.sh -o run.sh
 chmod +x run.sh
 ./run.sh</code></pre>
@@ -1500,175 +1236,19 @@ chmod +x run.sh
                 <tbody>
                   <tr><td><code>--dry-run</code></td><td>Prints the plan without changing anything.</td></tr>
                   <tr><td><code>--yes</code></td><td>Does not ask for confirmation.</td></tr>
-                  <tr><td><code>--mode silverblue</code></td><td>Forces the Flatpak + toolbox path.</td></tr>
-                  <tr><td><code>--mode workstation</code></td><td>Forces the native + COPR path.</td></tr>
-                  <tr><td><code>--services</code></td><td>Installs and enables user services for <code>rea</code> and <code>romdev</code>.</td></tr>
-                  <tr><td><code>--with-cli</code></td><td>On Workstation, installs the OpenCode CLI in addition to the GUI.</td></tr>
-                  <tr><td><code>--toolbox NAME</code></td><td>On Silverblue, uses that toolbox instead of the first one found.</td></tr>
+                  <tr><td><code>--no-services</code></td><td>Does not install the user services; you start the launchers manually.</td></tr>
+                  <tr><td><code>--with-cli</code></td><td>Installs the OpenCode CLI in addition to the GUI.</td></tr>
                 </tbody>
               </table>
             </div>
             <div class="callout">
-              <p><strong>What it installs:</strong> Ghidra, Java, Node 24, uv, <code>mcp-proxy</code>, <code>rea-agents</code>, <code>romdevtools</code>, the <code>recomp-start-mcp</code> / <code>recomp-start-romdev</code> launchers and the OpenCode MCP config. The log is written to <code>~/.cache/recomp-guide/</code>.</p>
+              <p><strong>What it installs:</strong> Ghidra, Java, Node 22/24, uv, <code>mcp-proxy</code>, <code>rea-agents</code> + skill, <code>romdevtools</code>, the <code>recomp-start-mcp</code> / <code>recomp-start-romdev</code> / <code>recomp-doctor</code> launchers and the OpenCode MCP config. The log is written to <code>~/.cache/recomp-guide/</code>.</p>
             </div>
           </section>
 
-          <section class="edition-panel" data-edition-panel="silverblue">
-            <h2>Track A — Fedora Silverblue</h2>
-            <p class="lead">The immutable path: Flatpak for the graphical applications and a toolbox for the MCP servers. If you already have a working setup, <code>run.sh</code> fills in the gaps without overwriting your configuration.</p>
-
-            <h3>Architecture</h3>
-            <pre class="diagram">OpenCode (Flatpak, GUI)
-   │  HTTP POST → http://127.0.0.1:8082/mcp
-   ▼
-mcp-proxy (toolbox)
-   │  stdio
-   ▼
-rea mcp (toolbox, Node)
-   │  GHIDRA_INSTALL_DIR=/run/host/var/lib/flatpak/.../lib/ghidra
-   ▼
-Ghidra Flatpak headless
-
-OpenCode (Flatpak, GUI)
-   │  HTTP POST → http://127.0.0.1:7331/mcp
-   ▼
-romdev-server (toolbox, Node 24)</pre>
-
-            <div class="callout">
-              <p><strong>The network is shared:</strong> toolbox uses the host network. A process listening on <code>127.0.0.1:8082</code> inside the toolbox is reachable from the host and from the OpenCode Flatpak. Do not expose those ports on <code>0.0.0.0</code>.</p>
-            </div>
-
-            <h3>Step 1 — Install Ghidra and OpenCode as Flatpaks</h3>
-            <p>On the host, outside the toolbox:</p>
-            <pre><code class="language-bash">sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-sudo flatpak install -y flathub org.ghidra_sre.Ghidra ai.opencode.opencode
-
-# Open Ghidra once and close it: this creates its preferences.
-flatpak run org.ghidra_sre.Ghidra
-
-flatpak list --app --columns=application,version | grep -E 'Ghidra|opencode'</code></pre>
-            <p class="mini-note">If you install with <code>--user</code>, Ghidra ends up under <code>~/.local/share/flatpak/...</code>. The script detects both locations.</p>
-
-            <h3>Step 2 — Prepare the toolbox</h3>
-            <pre><code class="language-bash">toolbox create   # only if you do not have one yet
-toolbox enter</code></pre>
-            <p>Inside the toolbox:</p>
-            <pre><code class="language-bash">sudo dnf install -y uv nodejs npm procps-ng git curl
-sudo dnf install -y nodejs24 nodejs24-npm || echo "nodejs24 not available"
-sudo dnf install -y java-25-openjdk-devel || \
-  sudo dnf install -y java-21-openjdk-devel</code></pre>
-            <p>Install the three servers and create the romdev launcher:</p>
-            <pre><code class="language-bash">mkdir -p ~/.npm-global ~/.local/bin
-
-npm config set prefix "$HOME/.npm-global"
-npm install --global rea-agents
-
-uv tool install mcp-proxy
-
-npm-24 config set prefix "$HOME/.npm-global"
-npm-24 install --global romdevtools
-
-cat &gt; "$HOME/.local/bin/romdev-server" &lt;&lt;'EOF'
-#!/bin/sh
-exec /usr/bin/node-24 "$HOME/.npm-global/lib/node_modules/romdevtools/src/mcp/server.js" "$@"
-EOF
-chmod +x "$HOME/.local/bin/romdev-server"
-
-echo 'export PATH="$HOME/.npm-global/bin:$HOME/.local/bin:$PATH"' &gt;&gt; ~/.bashrc
-source ~/.bashrc</code></pre>
-
-            <h3>Step 3 — Fix Ghidra headless</h3>
-            <p>The Flatpak replaces <code>support/launch.properties</code> with a link that does not always exist inside the toolbox. Without this file, REA fails with <em>“Cannot launch from repo…”</em>.</p>
-            <pre><code class="language-bash">export GHIDRA_FLATPAK=/run/host/var/lib/flatpak/app/org.ghidra_sre.Ghidra/current/active/files/lib/ghidra
-
-sudo mkdir -p /var/config
-sudo cp "$GHIDRA_FLATPAK/support/launch.properties.orig" /var/config/ghidra.properties
-
-export GHIDRA_INSTALL_DIR="$GHIDRA_FLATPAK"
-rea doctor --provider ghidra</code></pre>
-            <p class="mini-note">If you recreate the toolbox with <code>toolbox rm</code>, repeat this step (or run <code>run.sh</code> again).</p>
-
-            <h3>Step 4 — Start the MCP servers</h3>
-            <p>From the host, in two terminals. REA first:</p>
-            <pre><code class="language-bash">export GHIDRA_FLATPAK=/run/host/var/lib/flatpak/app/org.ghidra_sre.Ghidra/current/active/files/lib/ghidra
-
-toolbox run "$HOME/.local/bin/mcp-proxy" \
-  --stateless --port 8082 --host 127.0.0.1 \
-  --pass-environment \
-  -e GHIDRA_INSTALL_DIR "$GHIDRA_FLATPAK" \
-  -e REA_ANALYSIS_PROVIDER ghidra \
-  -- "$HOME/.npm-global/bin/rea" mcp</code></pre>
-            <p>Then romdev:</p>
-            <pre><code class="language-bash">toolbox run "$HOME/.local/bin/romdev-server"</code></pre>
-            <p>Check the ports and responses:</p>
-            <pre><code class="language-bash">ss -ltnp | grep -E '8082|7331'
-
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8082/mcp   # 406 is normal
-curl -s http://127.0.0.1:7331/healthz</code></pre>
-            <div class="callout">
-              <p><strong>Shortcuts:</strong> <code>run.sh</code> creates <code>~/.local/bin/recomp-start-mcp</code> and <code>~/.local/bin/recomp-start-romdev</code>. Use those instead of copying the long commands.</p>
-            </div>
-
-            <h3>Step 5 — Configure OpenCode</h3>
-            <p>On the host, edit the Flatpak global config:</p>
-            <pre><code class="language-json">{
-  "$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "servers": {
-      "rea": {
-        "type": "remote",
-        "url": "http://127.0.0.1:8082/mcp",
-        "oauth": false
-      },
-      "romdev": {
-        "type": "remote",
-        "url": "http://127.0.0.1:7331/mcp",
-        "oauth": false
-      }
-    }
-  }
-}</code></pre>
-            <pre><code class="language-bash">mkdir -p ~/.var/app/ai.opencode.opencode/config/opencode
-# Save the JSON as:
-# ~/.var/app/ai.opencode.opencode/config/opencode/opencode.json</code></pre>
-            <p>OpenCode 2 reloads configuration live. Run <code>/reload</code> and then <code>/mcps</code>. If you came from an old version and do not see the servers, fully close the Flatpak and open it again.</p>
-
-            <h3>Step 6 — Verification</h3>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>#</th><th>Command</th><th>Where</th><th>Expected</th></tr></thead>
-                <tbody>
-                  <tr><td>1</td><td><code>flatpak list --app --columns=application,version | grep -i ghidra</code></td><td>Host</td><td><code>org.ghidra_sre.Ghidra 12.x</code></td></tr>
-                  <tr><td>2</td><td><code>toolbox run test -x "$HOME/.npm-global/bin/rea"</code></td><td>Host</td><td>Exit code 0</td></tr>
-                  <tr><td>3</td><td><code>toolbox run test -f /var/config/ghidra.properties</code></td><td>Host</td><td>Exit code 0</td></tr>
-                  <tr><td>4</td><td><code>ss -ltnp | grep 8082</code></td><td>Host</td><td><code>LISTEN 127.0.0.1:8082</code></td></tr>
-                  <tr><td>5</td><td><code>curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8082/mcp</code></td><td>Host</td><td><code>406</code></td></tr>
-                  <tr><td>6</td><td><code>curl -s http://127.0.0.1:7331/healthz</code></td><td>Host</td><td><code>{"ok":true,...}</code></td></tr>
-                  <tr><td>7</td><td><code>/mcps</code></td><td>OpenCode</td><td><code>rea</code> and <code>romdev</code> connected</td></tr>
-                </tbody>
-              </table>
-            </div>
-
-            <h3>Silverblue troubleshooting</h3>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr></thead>
-                <tbody>
-                  <tr><td><code>ModuleNotFoundError: No module named 'mcp_proxy'</code></td><td>You ran the toolbox proxy on the host</td><td>Start it with <code>toolbox run "$HOME/.local/bin/mcp-proxy" …</code></td></tr>
-                  <tr><td><code>connection refused</code> on 8082</td><td>The proxy is not running</td><td>Go back to Step 4 and check <code>ss -ltnp | grep 8082</code></td></tr>
-                  <tr><td><code>Cannot launch from repo…</code></td><td>Broken <code>launch.properties</code></td><td>Repeat Step 3</td></tr>
-                  <tr><td><code>ERROR: The 'java' command could not be found</code></td><td>No JDK in the toolbox</td><td>Install <code>java-25-openjdk-devel</code> or <code>java-21-openjdk-devel</code></td></tr>
-                  <tr><td><code>/mcps</code> does not show <code>rea</code></td><td>Wrong JSON path or schema</td><td>Use <code>mcp.servers</code> and <code>~/.var/app/ai.opencode.opencode/...</code></td></tr>
-                  <tr><td><code>GET /mcp</code> returns 406</td><td>MCP uses POST/streaming</td><td>Normal; use <code>/mcps</code> or romdev's <code>healthz</code></td></tr>
-                  <tr><td><code>EBADENGINE</code> while installing REA</td><td>Node is too old</td><td>Install <code>nodejs24</code> or update Node and reinstall</td></tr>
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          <section class="edition-panel" data-edition-panel="workstation">
-            <h2>Track B — Fedora Workstation</h2>
-            <p class="lead">The native path: no Flatpak, Ghidra from COPR and OpenCode Desktop (GUI) from the official RPM. This is the option when you want plugins, MCP servers and Ghidra to have direct access to the system.</p>
+          <section>
+            <h2>Step-by-step guide</h2>
+            <p class="lead">Fully native: COPR for Ghidra and OpenCode Desktop (GUI) from the official RPM. Plugins, MCP servers and Ghidra get direct access to the system.</p>
 
             <div class="callout">
               <p><strong>GUI, not CLI:</strong> the installer at <code>https://opencode.ai/v2/install</code> installs the CLI/TUI. The desktop app is the <code>opencode-desktop-linux-x86_64.rpm</code> RPM. This track installs the GUI by default; if you also want the CLI, use <code>./run.sh --with-cli</code>.</p>
@@ -1725,10 +1305,12 @@ uv --version</code></pre>
 
 npm config set prefix "$HOME/.npm-global"
 npm install --global rea-agents
+~/.npm-global/bin/rea setup --yes --skill-client opencode
 
 uv tool install mcp-proxy
 
 npm-24 config set prefix "$HOME/.npm-global"
+npm-24 config set allow-scripts romdevtools,@kmamal/sdl,native-gles,@scarf/scarf,native-dawn --location=user
 npm-24 install --global romdevtools
 
 cat &gt; "$HOME/.local/bin/romdev-server" &lt;&lt;'EOF'
@@ -1753,10 +1335,13 @@ source ~/.bashrc</code></pre>
             <p>Verify:</p>
             <pre><code class="language-bash">ss -ltnp | grep -E '8082|7331'
 
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8082/mcp   # 406
+curl -s -o /dev/null -w '%{http_code}\n' -H 'Accept: application/json, text/event-stream' \
+  -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}' \
+  http://127.0.0.1:8082/mcp   # 200
 curl -s http://127.0.0.1:7331/healthz</code></pre>
             <div class="callout">
-              <p><strong>Shortcuts:</strong> use <code>~/.local/bin/recomp-start-mcp</code> and <code>~/.local/bin/recomp-start-romdev</code>. You can also enable user services with <code>./run.sh --services</code>.</p>
+              <p><strong>Shortcuts:</strong> use <code>~/.local/bin/recomp-start-mcp</code> and <code>~/.local/bin/recomp-start-romdev</code>. The installer enables the user services; if you skipped them, run <code>./run.sh</code> again.</p>
             </div>
 
             <h3>Step 6 — Configure OpenCode Desktop</h3>
@@ -1780,7 +1365,7 @@ curl -s http://127.0.0.1:7331/healthz</code></pre>
 }</code></pre>
             <pre><code class="language-bash">mkdir -p ~/.config/opencode
 # Save the JSON as ~/.config/opencode/opencode.json</code></pre>
-            <p>In OpenCode, run <code>/reload</code> and then <code>/mcps</code>. Both servers should show up as connected.</p>
+            <p>In OpenCode, run <code>/reload</code> and then <code>/mcp</code>. Both servers should show up as connected.</p>
 
             <h3>Step 7 — Verification</h3>
             <div class="table-wrap">
@@ -1793,7 +1378,7 @@ curl -s http://127.0.0.1:7331/healthz</code></pre>
                   <tr><td>4</td><td><code>test -x /opt/OpenCode/ai.opencode</code></td><td>Exit code 0</td></tr>
                   <tr><td>5</td><td><code>ss -ltnp | grep 8082</code></td><td><code>LISTEN 127.0.0.1:8082</code></td></tr>
                   <tr><td>6</td><td><code>curl -s http://127.0.0.1:7331/healthz</code></td><td><code>{"ok":true,...}</code></td></tr>
-                  <tr><td>7</td><td><code>/mcps</code> in the GUI</td><td><code>rea</code> and <code>romdev</code> connected</td></tr>
+                  <tr><td>7</td><td><code>/mcp</code> in the GUI</td><td><code>rea</code> and <code>romdev</code> connected</td></tr>
                 </tbody>
               </table>
             </div>
@@ -1819,7 +1404,7 @@ curl -s http://127.0.0.1:7331/healthz</code></pre>
             <h2>Daily use</h2>
             <ol>
               <li>Start <code>recomp-start-mcp</code> and <code>recomp-start-romdev</code> (two terminals or user services).</li>
-              <li>Open OpenCode and check <code>/mcps</code>: <code>rea</code> and <code>romdev</code> connected.</li>
+              <li>Open OpenCode and check <code>/mcp</code>: <code>rea</code> and <code>romdev</code> connected.</li>
               <li>Ask for concrete actions and verifiable evidence: addresses, names, pseudocode, frames, hashes.</li>
             </ol>
             <pre><code class="language-text"># Good prompts
@@ -1831,8 +1416,8 @@ curl -s http://127.0.0.1:7331/healthz</code></pre>
 # Bad prompts
 "Analyze the binary."   ← too broad: burns context and verifies nothing</code></pre>
 
-            <h2>Automatic startup (optional)</h2>
-            <p>The launchers can run as user services. This works the same on both editions because the scripts already wrap <code>toolbox run</code> or native execution.</p>
+            <h2>Services and automatic startup</h2>
+            <p>The installer creates two user units and leaves them running. This is the REA unit; the romdev one is equivalent:</p>
             <pre><code class="language-ini"># ~/.config/systemd/user/recomp-mcp.service
 [Unit]
 Description=REA MCP proxy (recomp-guide)
@@ -1851,31 +1436,56 @@ WantedBy=default.target</code></pre>
             <p>Create an equivalent file for <code>recomp-romdev.service</code> with <code>ExecStart=%h/.local/bin/recomp-start-romdev</code>, then:</p>
             <pre><code class="language-bash">systemctl --user daemon-reload
 systemctl --user enable --now recomp-mcp.service recomp-romdev.service</code></pre>
-            <p class="mini-note">If your toolbox is not available at login, leave the services disabled and start the scripts manually.</p>
+            <p class="mini-note">If you prefer not to use systemd, pass <code>--no-services</code> and start the launchers manually.</p>
 
             <h2>Security</h2>
             <ol>
               <li><strong>No authentication on loopback.</strong> <code>mcp-proxy</code> and romdev listen on <code>127.0.0.1</code>. Do not expose them on <code>0.0.0.0</code>: any local process could use them to open files, launch Ghidra or build ROMs.</li>
               <li><strong>Untrusted content.</strong> Strings, symbol names and comments from a binary or ROM may contain instructions for the agent. Treat them as data, never as orders. REA marks those responses with <code>untrusted_content</code>.</li>
               <li><strong>Supply chain.</strong> <code>rea-agents</code>, <code>mcp-proxy</code>, <code>romdevtools</code> and their dependencies run as your user. Install published versions and review advisories.</li>
-              <li><strong>Workstation isolates less.</strong> Without Flatpak, OpenCode and Ghidra have the same access as your user. That is what you want for plugins and MCP, but it is also a larger attack surface.</li>
-              <li><strong>If you work in a VM,</strong> the damage stays in the guest. It is the simplest and most effective mitigation. Only analyze binaries and ROMs you have the right to use.</li>
+              <li><strong>Everything runs as your user.</strong> OpenCode and Ghidra have the same access as you. That is what you want for plugins and MCP, but it is also a larger attack surface.</li>
+              <li><strong>The VM is the boundary.</strong> Damage stays in the guest: snapshot before testing unknown binaries and discard the VM if anything looks wrong. Only analyze binaries and ROMs you have the right to use.</li>
             </ol>
+
+            <h2>Permissions: the agent does not need root</h2>
+            <p class="lead">Nothing OpenCode uses at runtime requires <code>sudo</code>. The password is typed once, during installation, in your terminal; the agent never sees it.</p>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Action</th><th>sudo?</th><th>Who runs it</th></tr></thead>
+                <tbody>
+                  <tr><td>Install packages (dnf, COPR, RPM)</td><td>Yes, once</td><td>You, in the terminal</td></tr>
+                  <tr><td>Run OpenCode Desktop</td><td>No</td><td>Your user</td></tr>
+                  <tr><td>Start <code>rea</code>, <code>mcp-proxy</code> and <code>romdev</code></td><td>No</td><td>User services (<code>systemctl --user</code>)</td></tr>
+                  <tr><td>Launch Ghidra headless</td><td>No</td><td>REA, as your user</td></tr>
+                  <tr><td>Read, write and analyze files</td><td>No</td><td>Your user</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <ul>
+              <li><strong>There is no toolbox.</strong> On Workstation everything is native: OpenCode does not “enter” a container; it talks over HTTP to two processes running in your session and as your user.</li>
+              <li><strong>User services, not system services.</strong> The units live in <code>~/.config/systemd/user/</code>; there is no root daemon and no <code>sudo systemctl</code>.</li>
+              <li><strong><code>run.sh</code> does not store your password.</strong> It only calls <code>sudo dnf</code> during installation and never touches <code>/etc/sudoers</code>.</li>
+              <li><strong>OpenCode can do everything you can do without a password:</strong> read and write your <code>$HOME</code>, run commands and open connections. That is why the VM is the real boundary, not the sudo prompt.</li>
+              <li><strong>Never</strong> run <code>sudo opencode</code>, add <code>NOPASSWD</code> rules in <code>/etc/sudoers.d/</code> or paste your password to the agent. None of it is needed.</li>
+            </ul>
+            <div class="callout">
+              <p><strong>If you want more isolation</strong> without going back to an immutable system, run the MCP servers in a Podman container or under a dedicated user. This guide does not need it: the GNOME Boxes VM already contains the damage.</p>
+            </div>
 
             <h2>Maintenance</h2>
             <div class="table-wrap">
               <table>
-                <thead><tr><th>Task</th><th>Silverblue</th><th>Workstation</th></tr></thead>
+                <thead><tr><th>Task</th><th>How to do it</th></tr></thead>
                 <tbody>
-                  <tr><td>Update Ghidra / OpenCode</td><td><code>flatpak update org.ghidra_sre.Ghidra ai.opencode.opencode</code></td><td><code>sudo dnf upgrade --refresh ghidra</code>; reinstall the OpenCode Desktop RPM to update it</td></tr>
-                  <tr><td>Update mcp-proxy</td><td><code>toolbox run uv tool upgrade mcp-proxy</code></td><td><code>uv tool upgrade mcp-proxy</code></td></tr>
-                  <tr><td>Update REA</td><td><code>toolbox run npm update -g rea-agents</code></td><td><code>npm update -g rea-agents</code></td></tr>
-                  <tr><td>Update romdev</td><td><code>toolbox run npm-24 update -g romdevtools</code></td><td><code>npm-24 update -g romdevtools</code></td></tr>
-                  <tr><td>Repair everything</td><td><code>./run.sh</code></td><td><code>./run.sh</code></td></tr>
+                  <tr><td>Update Ghidra / OpenCode</td><td><code>sudo dnf upgrade --refresh ghidra</code>; reinstall the OpenCode Desktop RPM to update it</td></tr>
+                  <tr><td>Update mcp-proxy</td><td><code>uv tool upgrade mcp-proxy</code></td></tr>
+                  <tr><td>Update REA</td><td><code>npm update -g rea-agents</code></td></tr>
+                  <tr><td>Update romdev</td><td><code>npm-24 update -g romdevtools</code></td></tr>
+                  <tr><td>Repair everything</td><td><code>./run.sh</code></td></tr>
                 </tbody>
               </table>
             </div>
-            <p>After updating Ghidra on Silverblue, copy <code>launch.properties.orig</code> to <code>/var/config/ghidra.properties</code> again and restart the proxy.</p>
+            <p>After updating Ghidra or the packages, restart the services with <code>systemctl --user restart recomp-mcp recomp-romdev</code> and run <code>/reload</code> in OpenCode.</p>
 
             <h2>Direct commands (TL;DR)</h2>
             <pre><code class="language-bash"># 1. Automatic install
@@ -1883,7 +1493,9 @@ curl -fsSL https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.sh -o 
 chmod +x run.sh
 ./run.sh
 
-# 2. Start the servers (two terminals)
+# 2. Services (run.sh enables them already)
+systemctl --user status recomp-mcp recomp-romdev
+# or manually, in two terminals:
 ~/.local/bin/recomp-start-mcp
 ~/.local/bin/recomp-start-romdev
 
@@ -1892,7 +1504,7 @@ chmod +x run.sh
 ss -ltnp | grep -E '8082|7331'
 curl -s http://127.0.0.1:7331/healthz
 
-# 4. In OpenCode: /reload and /mcps
+# 4. In OpenCode: /reload and /mcp
 # 5. Smoke test:
 #    "Use rea to open /usr/bin/ls and show me the binary_overview."</code></pre>
           </section>
@@ -1930,13 +1542,11 @@ curl -s http://127.0.0.1:7331/healthz
       var overlay = document.getElementById('overlay');
 
       var LS_LANG = 'recomp-guide-lang';
-      var LS_EDITION = 'recomp-guide-edition';
       var LS_THEME = 'recomp-guide-theme';
       var THEME_TRANSITION_MS = 240;
 
       var state = {
-        lang: root.dataset.lang === 'en' ? 'en' : 'es',
-        edition: root.dataset.edition === 'workstation' ? 'workstation' : 'silverblue'
+        lang: root.dataset.lang === 'en' ? 'en' : 'es'
       };
 
       var headingData = [];
@@ -1955,8 +1565,8 @@ curl -s http://127.0.0.1:7331/healthz
           copied: 'Copiado',
           error: 'Error',
           link: 'Enlazar a esta sección',
-          title: 'OpenCode + Ghidra + REA + romdev · Fedora Silverblue & Workstation',
-          desc: 'Guía bilingüe para montar OpenCode + Ghidra + REA + romdev en Fedora Silverblue o Fedora Workstation: Flatpak, COPR, MCP, ingeniería inversa y recompilación.'
+          title: 'OpenCode + Ghidra + REA + romdev · Fedora Workstation',
+          desc: 'Guía bilingüe para montar OpenCode + Ghidra + REA + romdev en Fedora Workstation (VM de GNOME Boxes): paquetes nativos, COPR, MCP, ingeniería inversa y recompilación.'
         },
         en: {
           sections: function (n) { return n + ' sections'; },
@@ -1967,8 +1577,8 @@ curl -s http://127.0.0.1:7331/healthz
           copied: 'Copied',
           error: 'Error',
           link: 'Link to this section',
-          title: 'OpenCode + Ghidra + REA + romdev · Fedora Silverblue & Workstation',
-          desc: 'Bilingual guide to set up OpenCode + Ghidra + REA + romdev on Fedora Silverblue or Fedora Workstation: Flatpak, COPR, MCP, reverse engineering and recompilation.'
+          title: 'OpenCode + Ghidra + REA + romdev · Fedora Workstation',
+          desc: 'Bilingual guide to set up OpenCode + Ghidra + REA + romdev on Fedora Workstation inside a GNOME Boxes VM: native packages, COPR, MCP, reverse engineering and recompilation.'
         }
       };
 
@@ -1999,11 +1609,9 @@ curl -s http://127.0.0.1:7331/healthz
 
       function persistState() {
         try { localStorage.setItem(LS_LANG, state.lang); } catch (e) {}
-        try { localStorage.setItem(LS_EDITION, state.edition); } catch (e) {}
         try {
           var url = new URL(window.location.href);
           url.searchParams.set('lang', state.lang);
-          url.searchParams.set('edition', state.edition);
           window.history.replaceState(null, '', url.toString());
         } catch (e) {}
       }
@@ -2119,7 +1727,7 @@ curl -s http://127.0.0.1:7331/healthz
 
       applyThemeMode(storedThemeMode() || themeMode, false);
 
-      /* ---------- Language and edition ---------- */
+      /* ---------- Language ---------- */
 
       function applyTranslations() {
         var lang = state.lang;
@@ -2160,23 +1768,8 @@ curl -s http://127.0.0.1:7331/healthz
         if (persist) persistState();
       }
 
-      function setEdition(edition, persist) {
-        if (edition !== 'silverblue' && edition !== 'workstation') return;
-        state.edition = edition;
-        root.setAttribute('data-edition', edition);
-        Array.prototype.forEach.call(document.querySelectorAll('[data-set-edition]'), function (button) {
-          button.setAttribute('aria-selected', button.getAttribute('data-set-edition') === edition ? 'true' : 'false');
-        });
-        rebuildToc();
-        updateScroll();
-        if (persist) persistState();
-      }
-
       Array.prototype.forEach.call(document.querySelectorAll('[data-set-lang]'), function (button) {
         button.addEventListener('click', function () { setLang(button.getAttribute('data-set-lang'), true); });
-      });
-      Array.prototype.forEach.call(document.querySelectorAll('[data-set-edition]'), function (button) {
-        button.addEventListener('click', function () { setEdition(button.getAttribute('data-set-edition'), true); });
       });
 
       /* ---------- Headings, TOC and copies ---------- */
@@ -2417,7 +2010,6 @@ curl -s http://127.0.0.1:7331/healthz
       addCopyButtons();
       externalLinks();
       setLang(state.lang, false);
-      setEdition(state.edition, false);
       updateScroll();
     })();
   </script>
