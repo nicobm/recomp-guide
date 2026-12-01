@@ -134,12 +134,13 @@ chmod +x run.sh
 ./run.sh
 ```
 
-El instalador pregunta `Install and configure... [Y/n]`: **Enter acepta** y sigue; `n` cancela. Para no preguntar nada, usá `./run.sh --yes`.
+Por defecto **no pregunta nada** y arranca. Si querés que confirme antes, usá `./run.sh --confirm`.
 
 | Opción | Qué hace |
 | --- | --- |
 | `--dry-run` | Muestra el plan y no cambia nada. |
-| `--yes` | No pide la confirmación de instalación. El prompt opcional del token de GitHub sigue apareciendo si hay terminal; configurá el token antes o usá `--no-github` para evitarlo. |
+| `--confirm` | Pide confirmación antes de instalar. Por defecto no pregunta nada. |
+| `--yes` | No pregunta al desinstalar. |
 | `--no-services` | No instala los servicios systemd; arrancás los lanzadores a mano. |
 | `--no-github` | No instala el GitHub MCP server. |
 | `--uninstall` | Detiene y elimina solo los servicios de usuario; no toca paquetes, REA, romdev ni GitHub MCP. |

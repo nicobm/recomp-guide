@@ -911,13 +911,14 @@
             <pre><code class="language-bash">curl -fsSL https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.sh -o run.sh
 chmod +x run.sh
 ./run.sh</code></pre>
-            <p class="mini-note">El instalador pregunta <code>Install and configure... [Y/n]</code>: <strong>Enter acepta</strong> y sigue; <code>n</code> cancela. Para no preguntar nada, usá <code>./run.sh --yes</code>.</p>
+            <p class="mini-note">Por defecto <strong>no pregunta nada</strong> y arranca. Si querés que confirme antes, usá <code>./run.sh --confirm</code>.</p>
             <div class="table-wrap">
               <table>
                 <thead><tr><th>Opción</th><th>Qué hace</th></tr></thead>
                 <tbody>
                   <tr><td><code>--dry-run</code></td><td>Muestra el plan y no cambia nada.</td></tr>
-                  <tr><td><code>--yes</code></td><td>No pide la confirmación de instalación. El token de GitHub se sigue pidiendo si falta (salvo que uses <code>--no-github</code>).</td></tr>
+                  <tr><td><code>--confirm</code></td><td>Pide confirmación antes de instalar. Por defecto no pregunta nada.</td></tr>
+                  <tr><td><code>--yes</code></td><td>No pregunta al desinstalar.</td></tr>
                   <tr><td><code>--no-services</code></td><td>No instala los servicios de usuario; arrancás los lanzadores a mano.</td></tr>
                   <tr><td><code>--no-github</code></td><td>No instala el GitHub MCP server.</td></tr>
                   <tr><td><code>--uninstall</code></td><td>Detiene y elimina solo los servicios de usuario; no toca paquetes, REA ni romdev.</td></tr>
@@ -1259,13 +1260,14 @@ curl -s http://127.0.0.1:7331/healthz
             <pre><code class="language-bash">curl -fsSL https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.sh -o run.sh
 chmod +x run.sh
 ./run.sh</code></pre>
-            <p class="mini-note">The installer asks <code>Install and configure... [Y/n]</code>: <strong>Enter accepts</strong> and continues; <code>n</code> cancels. To skip every question, use <code>./run.sh --yes</code>.</p>
+            <p class="mini-note">By default it <strong>asks nothing</strong> and starts. If you want a confirmation first, use <code>./run.sh --confirm</code>.</p>
             <div class="table-wrap">
               <table>
                 <thead><tr><th>Option</th><th>What it does</th></tr></thead>
                 <tbody>
                   <tr><td><code>--dry-run</code></td><td>Prints the plan without changing anything.</td></tr>
-                  <tr><td><code>--yes</code></td><td>Skips the install confirmation. The GitHub token is still requested if missing (unless you use <code>--no-github</code>).</td></tr>
+                  <tr><td><code>--confirm</code></td><td>Asks for confirmation before installing. By default it asks nothing.</td></tr>
+                  <tr><td><code>--yes</code></td><td>Does not ask when uninstalling.</td></tr>
                   <tr><td><code>--no-services</code></td><td>Does not install the user services; you start the launchers manually.</td></tr>
                   <tr><td><code>--no-github</code></td><td>Does not install the GitHub MCP server.</td></tr>
                   <tr><td><code>--uninstall</code></td><td>Stops and removes only the user services; it leaves packages, REA and romdev alone.</td></tr>

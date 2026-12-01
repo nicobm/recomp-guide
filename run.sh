@@ -15,7 +15,7 @@
 #
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.2.4"
+SCRIPT_VERSION="2.2.5"
 REPO_URL="https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL="https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.sh"
 OPENCODE_DESKTOP_RPM="https://opencode.ai/update/api/latest/desktop/opencode/opencode-desktop-linux-x86_64.rpm"
@@ -27,6 +27,7 @@ MCP_REA_URL="http://127.0.0.1:8082/mcp"
 MCP_ROMDEV_URL="http://127.0.0.1:7331/mcp"
 
 ASSUME_YES=0
+CONFIRM_INSTALL=0
 DRY_RUN=0
 INSTALL_SERVICES=1
 UNINSTALL=0
@@ -72,7 +73,8 @@ ${C_BOLD}Usage${C_RESET}
   ./run.sh [options]
 
 ${C_BOLD}Options${C_RESET}
-  -y, --yes         Skip the install confirmation (the optional GitHub token prompt stays)
+  -y, --yes         Skip the uninstall confirmation
+      --confirm     Ask before installing (default: no prompt)
       --dry-run     Print the plan and exit
       --uninstall   Stop and remove the systemd user services only
       --no-services Do not install the systemd user services
@@ -91,6 +93,7 @@ EOF
 while [ $# -gt 0 ]; do
   case "$1" in
     -y|--yes) ASSUME_YES=1; shift ;;
+    --confirm) CONFIRM_INSTALL=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     --no-services) INSTALL_SERVICES=0; shift ;;
@@ -888,7 +891,7 @@ EOF
   exit 0
 fi
 
-if [ "$ASSUME_YES" -eq 0 ]; then
+if [ "$CONFIRM_INSTALL" -eq 1 ]; then
   confirm "Install and configure the Fedora Workstation environment?" y || {
     log "Cancelled."
     exit 0
