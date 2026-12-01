@@ -322,20 +322,27 @@ unset GH_TOKEN
 chmod 600 ~/.config/recomp-guide/github.env
 ```
 
-La forma más rápida es abrir la URL con los permisos ya precargados:
+Si querés los permisos explícitos, podés abrir esta URL con los permisos ya precargados:
 
 ```text
 https://github.com/settings/personal-access-tokens/new?name=recomp-guide-mcp&description=Read-only+GitHub+MCP&expires_in=90&contents=read&issues=read&pull_requests=read
 ```
 
-Elegí **Public repositories (read-only)** (o **Only select repositories**), verificá que
-**Contents**, **Issues** y **Pull requests** estén en **Read-only** (Metadata se agrega solo)
-y generá el token.
+Elegí una opción en **Repository access** (si queda vacío, el token no puede leer nada):
 
-Si usás el formulario a mano, cambiá primero a la pestaña **Repositories** (no **Account**)
-y después click en **+ Add permissions** → **Select repository permissions**. Agregá Contents,
-Issues y Pull requests en **Read-only** (Metadata se agrega solo). En **Account permissions**
-dejá todo en **No access**.
+- **Public repositories (read-only):** alcanza para repos públicos. GitHub oculta la lista de
+  permisos porque el acceso read-only a públicos ya viene incluido.
+- **All repositories** o **Only select repositories:** al seleccionarla aparece **+ Add
+  permissions** con Contents, Issues y Pull requests. Ponelos en **Read-only**. Metadata se
+  agrega solo; no hace falta seleccionarlo. All repositories también cubre tus repos privados
+  en read-only; Only select
+  repositories te deja elegir exactamente cuáles.
+
+Si elegís **All repositories** u **Only select repositories**, usá el botón **+ Add permissions**
+que aparece en esa misma sección y agregá Contents, Issues y Pull requests en **Read-only**.
+Metadata se agrega solo. Si elegís **Public repositories**, ese botón no muestra permisos de
+repositorio: es normal, el acceso read-only a públicos ya está incluido. En **Account
+permissions** no agregues nada.
 
 No le des permisos de escritura: el servidor ya corre en `--read-only`.
 
@@ -464,6 +471,7 @@ fallo. Corré `/reload` o cerrá y volvé a abrir la app con los servicios ya ac
 | La GUI no abre | Falta una biblioteca del sistema | Ejecutá `/opt/OpenCode/ai.opencode` en una terminal y leé el error |
 | `github` no aparece en `/mcp` | Falta el token o no se volvió a correr `run.sh` | Creá `~/.config/recomp-guide/github.env` y volvé a correr `./run.sh` |
 | `github` falla con 401 | Token inválido, vencido o sin permisos | Generá otro token fine-grained y actualizá el env file |
+| El token dice “This token does not have access to any repositories” | Se generó sin elegir Repository access | Editá el token y seleccioná Public repositories (read-only), o Only select repositories con repos |
 
 ---
 

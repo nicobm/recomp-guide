@@ -1018,8 +1018,12 @@ chmod 600 ~/.config/recomp-guide/github.env
 # Volvé a correr ./run.sh para agregar la entrada a opencode.json</code></pre>
             <p>La forma más rápida es abrir esta URL con los permisos ya precargados:</p>
             <pre><code class="language-text">https://github.com/settings/personal-access-tokens/new?name=recomp-guide-mcp&amp;description=Read-only+GitHub+MCP&amp;expires_in=90&amp;contents=read&amp;issues=read&amp;pull_requests=read</code></pre>
-            <p>Elegí <strong>Public repositories (read-only)</strong> (u <strong>Only select repositories</strong>) y generá el token. Metadata se agrega solo.</p>
-            <p>Si usás el formulario, cambiá a la pestaña <strong>Repositories</strong> (no <strong>Account</strong>) y después click en <strong>+ Add permissions</strong> → <strong>Select repository permissions</strong>: Contents, Issues y Pull requests en <strong>Read-only</strong>. En <strong>Account permissions</strong>, todo en <strong>No access</strong>.</p>
+            <p>Elegí una opción en <strong>Repository access</strong> (si queda vacío, el token no puede leer nada):</p>
+            <ul>
+              <li><strong>Public repositories (read-only):</strong> alcanza para repos públicos; GitHub oculta la lista de permisos porque el acceso read-only a públicos ya viene incluido.</li>
+              <li><strong>All repositories</strong> u <strong>Only select repositories:</strong> al seleccionarla aparece <strong>+ Add permissions</strong> con Contents, Issues y Pull requests. Ponelos en <strong>Read-only</strong>. Metadata ya viene activado; no hace falta agregarlo. All repositories también cubre tus repos privados en read-only; Only select te deja elegir cuáles.</li>
+            </ul>
+            <p>Si elegís <strong>All repositories</strong> u <strong>Only select repositories</strong>, usá el botón <strong>+ Add permissions</strong> de esa sección y agregá Contents, Issues y Pull requests en <strong>Read-only</strong>. Metadata ya viene activado, no hace falta agregarlo. Si elegís <strong>Public repositories</strong>, no aparecen permisos de repositorio: es normal, el acceso read-only a públicos ya está incluido. En <strong>Account permissions</strong> no agregues nada.</p>
             <p>El lanzador usa <code>stdio --read-only --toolsets repos,issues,pull_requests</code>. Si corrés <code>./run.sh</code> interactivo, el instalador te muestra esta misma guía y te pide el token de forma oculta. Si no lo querés, <code>./run.sh --no-github</code>.</p>
 
             <h3>Paso 6 — Arrancar los servidores MCP</h3>
@@ -1092,6 +1096,7 @@ curl -s http://127.0.0.1:7331/healthz</code></pre>
                   <tr><td>La GUI no abre</td><td>Falta una biblioteca o el RPM no se instaló</td><td>Ejecutá <code>/opt/OpenCode/ai.opencode</code> en una terminal y leé el error; reinstalá el RPM</td></tr>
                   <tr><td><code>github</code> no aparece en <code>/mcp</code></td><td>Falta el token o no se volvió a correr <code>run.sh</code></td><td>Creá <code>~/.config/recomp-guide/github.env</code> y volvé a correr <code>./run.sh</code></td></tr>
                   <tr><td><code>github</code> falla con 401</td><td>Token inválido, vencido o sin permisos</td><td>Generá otro token fine-grained y actualizá el env file</td></tr>
+                  <tr><td>El token dice "This token does not have access to any repositories"</td><td>Se generó sin elegir Repository access</td><td>Editá el token y seleccioná Public repositories (read-only), o Only select repositories con repos</td></tr>
                   <tr><td><code>run.sh</code> queda en "Selecting a JDK"</td><td>Un repo de terceros pide importar una clave GPG y <code>dnf</code> espera una confirmación invisible</td><td>Actualizá <code>run.sh</code> (ya redirige stdin); si persiste, deshabilitá ese repo o importá su clave</td></tr>
                   <tr><td><code>opencode: command not found</code></td><td>Instalaste solo la GUI</td><td>Abrila desde el menú o con <code>/opt/OpenCode/ai.opencode</code>; para el CLI usá <code>--with-cli</code></td></tr>
                   <tr><td><code>npm</code> falla con permisos</td><td>Intentaste instalar global con <code>sudo</code></td><td>Usá el prefijo <code>~/.npm-global</code> sin sudo</td></tr>
@@ -1363,10 +1368,14 @@ unset GH_TOKEN
 chmod 600 ~/.config/recomp-guide/github.env
 
 # Re-run ./run.sh to add the entry to opencode.json</code></pre>
-            <p>The fastest way is to open this URL with the permissions already filled in:</p>
+            <p>If you want explicit permissions, you can open this URL with them pre-filled:</p>
             <pre><code class="language-text">https://github.com/settings/personal-access-tokens/new?name=recomp-guide-mcp&amp;description=Read-only+GitHub+MCP&amp;expires_in=90&amp;contents=read&amp;issues=read&amp;pull_requests=read</code></pre>
-            <p>Select <strong>Public repositories (read-only)</strong> (or <strong>Only select repositories</strong>) and generate the token. Metadata is added automatically.</p>
-            <p>If you use the form, switch to the <strong>Repositories</strong> tab (not <strong>Account</strong>) and then click <strong>+ Add permissions</strong> → <strong>Select repository permissions</strong>: Contents, Issues and Pull requests in <strong>Read-only</strong>. Under <strong>Account permissions</strong>, leave everything as <strong>No access</strong>.</p>
+            <p>Choose one option under <strong>Repository access</strong> (if it is left empty, the token cannot read anything):</p>
+            <ul>
+              <li><strong>Public repositories (read-only):</strong> enough for public repos; GitHub hides the permission list because public read-only access is already included.</li>
+              <li><strong>All repositories</strong> or <strong>Only select repositories:</strong> selecting it reveals <strong>+ Add permissions</strong> with Contents, Issues and Pull requests. Set them to <strong>Read-only</strong>. Metadata is already enabled; you do not need to add it. All repositories also covers your private repos read-only; Only select lets you choose which ones.</li>
+            </ul>
+            <p>If you choose <strong>All repositories</strong> or <strong>Only select repositories</strong>, use the <strong>+ Add permissions</strong> button in that section and add Contents, Issues and Pull requests in <strong>Read-only</strong>. Metadata is already enabled, so you do not need to add it. If you choose <strong>Public repositories</strong>, no repository permissions appear: that is expected, public read-only access is already included. Under <strong>Account permissions</strong>, add nothing.</p>
             <p>The launcher uses <code>stdio --read-only --toolsets repos,issues,pull_requests</code>. When you run <code>./run.sh</code> interactively, the installer shows this same guide and asks for the token with hidden input. If you do not want it, <code>./run.sh --no-github</code>.</p>
 
             <h3>Step 6 — Start the MCP servers</h3>
@@ -1439,6 +1448,7 @@ curl -s http://127.0.0.1:7331/healthz</code></pre>
                   <tr><td>The GUI does not open</td><td>Missing library or the RPM did not install</td><td>Run <code>/opt/OpenCode/ai.opencode</code> in a terminal and read the error; reinstall the RPM</td></tr>
                   <tr><td><code>github</code> does not appear in <code>/mcp</code></td><td>Missing token or <code>run.sh</code> was not re-run</td><td>Create <code>~/.config/recomp-guide/github.env</code> and run <code>./run.sh</code> again</td></tr>
                   <tr><td><code>github</code> fails with 401</td><td>Invalid, expired or under-scoped token</td><td>Create another fine-grained token and update the env file</td></tr>
+                  <tr><td>The token says "This token does not have access to any repositories"</td><td>It was created without Repository access</td><td>Edit the token and select Public repositories (read-only), or Only select repositories with repos</td></tr>
                   <tr><td><code>run.sh</code> hangs at "Selecting a JDK"</td><td>A third-party repo asks to import a GPG key and <code>dnf</code> waits for an invisible confirmation</td><td>Update <code>run.sh</code> (it now redirects stdin); if it persists, disable that repo or import its key</td></tr>
                   <tr><td><code>opencode: command not found</code></td><td>You only installed the GUI</td><td>Open it from the menu or with <code>/opt/OpenCode/ai.opencode</code>; for the CLI use <code>--with-cli</code></td></tr>
                   <tr><td><code>npm</code> permission errors</td><td>Global install with <code>sudo</code></td><td>Use the <code>~/.npm-global</code> prefix without sudo</td></tr>

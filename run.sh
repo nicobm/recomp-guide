@@ -15,7 +15,7 @@
 #
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.2.8"
+SCRIPT_VERSION="2.2.11"
 REPO_URL="https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL="https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.sh"
 OPENCODE_DESKTOP_RPM="https://opencode.ai/update/api/latest/desktop/opencode/opencode-desktop-linux-x86_64.rpm"
@@ -545,18 +545,18 @@ github_token_help() {
   cat >&2 <<EOF
 
 GitHub MCP token (fine-grained, read-only):
-  1. Open this pre-filled URL:
-     https://github.com/settings/personal-access-tokens/new?name=recomp-guide-mcp&description=Read-only+GitHub+MCP&expires_in=90&contents=read&issues=read&pull_requests=read
-     Select "Public repositories (read-only)" (or "Only select repositories"),
-     then click Generate token. Metadata is added automatically.
-
-  2. If you use the form manually: switch to the "Repositories" tab
-     (not "Account"), then click "+ Add permissions" -> "Select repository
-     permissions" and add:
-  ${C_YELLOW}${C_BOLD}       Contents, Issues, Pull requests, Metadata${C_RESET}
-     Account permissions: No access (ignore that tab).
-
-  3. Paste the token (github_pat_...) below.
+  1. Open https://github.com/settings/personal-access-tokens/new
+  2. Name: recomp-guide-mcp    Expiration: 90 days
+  3. Repository access (you MUST pick one; empty = no access):
+     - Public repositories (read-only): enough for public repos. GitHub hides
+       the repository permissions because public read-only access is implicit.
+     - All repositories, or Only select repositories: after selecting it,
+       click "+ Add permissions" and add:
+  ${C_YELLOW}${C_BOLD}       Contents, Issues, Pull requests${C_RESET}
+       Set them to Read-only. Metadata is added automatically; you do not
+       need to select it. "All repositories" also covers your private repos
+       (read-only); "Only select" limits it.
+  4. Generate the token (github_pat_...) and paste it below.
      Classic tokens also work, but they include write access.
 
 EOF
@@ -648,7 +648,7 @@ setup_github_mcp() {
     ok "GitHub token stored in $env_file"
   else
     warn "No GitHub token configured; github MCP will not be added to OpenCode."
-    warn "  Fine-grained, read-only: Contents, Issues, Pull requests, Metadata."
+    warn "  Fine-grained, read-only: Contents, Issues, Pull requests (Metadata is automatic)."
     warn "  https://github.com/settings/personal-access-tokens/new"
     warn "  Then re-run ./run.sh, or write $env_file and chmod 600."
   fi
