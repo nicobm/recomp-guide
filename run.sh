@@ -461,7 +461,7 @@ install_silverblue() {
   have toolbox || die "toolbox is missing. Install it with: sudo rpm-ostree install toolbox (then reboot)."
 
   log "Checking Flathub"
-  if ! flatpak remotes --columns=name 2>/dev/null | grep -qx 'flathub'; then
+  if ! flatpak remotes --columns=name 2>/dev/null | grep -Fqx 'flathub'; then
     run_sudo flatpak remote-add --if-not-exists --system flathub "$FLATHUB_URL"
   else
     ok "Flathub already configured"
@@ -470,7 +470,7 @@ install_silverblue() {
   log "Installing Flatpak applications"
   local app
   for app in "$GHIDRA_APP" "$OPENCODE_APP"; do
-    if flatpak list --app --columns=application 2>/dev/null | grep -qx "$app"; then
+    if flatpak list --app --columns=application 2>/dev/null | grep -Fqx "$app"; then
       ok "$app already installed"
     else
       run_sudo flatpak install --system -y flathub "$app"
@@ -482,7 +482,7 @@ install_silverblue() {
 
   if [ -n "$TOOLBOX_OVERRIDE" ]; then
     TOOLBOX_NAME="$TOOLBOX_OVERRIDE"
-    if ! toolbox list --containers 2>/dev/null | awk 'NR > 1 { print $2 }' | grep -qx "$TOOLBOX_NAME"; then
+    if ! toolbox list --containers 2>/dev/null | awk 'NR > 1 { print $2 }' | grep -Fqx "$TOOLBOX_NAME"; then
       die "Toolbox '$TOOLBOX_NAME' does not exist. Check: toolbox list"
     fi
   else
