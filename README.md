@@ -348,7 +348,8 @@ No le des permisos de escritura: el servidor ya corre en `--read-only`.
 
 Después volvé a correr `./run.sh` para que agregue la entrada `github` a la configuración de
 OpenCode. Si lo corrés de forma interactiva, el instalador te pide el token con la entrada
-oculta. Verificá con `/mcp`: debe aparecer `github` conectado. `recomp-doctor` muestra
+oculta: **no se ve nada al pegar**, y después de Enter confirma cuántos caracteres capturó.
+Verificá con `/mcp`: debe aparecer `github` conectado. `recomp-doctor` muestra
 `github-mcp: ready` y `github tok: configured`.
 
 Si no querés el servidor, usá `./run.sh --no-github`.

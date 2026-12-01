@@ -15,7 +15,7 @@
 #
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.2.11"
+SCRIPT_VERSION="2.2.12"
 REPO_URL="https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL="https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.sh"
 OPENCODE_DESKTOP_RPM="https://opencode.ai/update/api/latest/desktop/opencode/opencode-desktop-linux-x86_64.rpm"
@@ -633,9 +633,14 @@ setup_github_mcp() {
   fi
   if [ -z "$token" ] && [ -t 0 ]; then
     github_token_help
+    printf 'Input is hidden: paste the token with Ctrl+Shift+V and press Enter.\n' >&2
+    printf 'Nothing will appear while pasting.\n\n' >&2
     printf 'GitHub token (hidden, Enter to skip): ' >&2
     IFS= read -rs token || token=""
     printf '\n' >&2
+    if [ -n "$token" ]; then
+      printf '[ok] Token captured: %d characters (hidden).\n' "${#token}" >&2
+    fi
   fi
 
   if [ -n "$token" ]; then

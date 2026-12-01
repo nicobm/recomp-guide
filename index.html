@@ -1024,7 +1024,7 @@ chmod 600 ~/.config/recomp-guide/github.env
               <li><strong>All repositories</strong> u <strong>Only select repositories:</strong> al seleccionarla aparece <strong>+ Add permissions</strong> con Contents, Issues y Pull requests. Ponelos en <strong>Read-only</strong>. Metadata ya viene activado; no hace falta agregarlo. All repositories también cubre tus repos privados en read-only; Only select te deja elegir cuáles.</li>
             </ul>
             <p>Si elegís <strong>All repositories</strong> u <strong>Only select repositories</strong>, usá el botón <strong>+ Add permissions</strong> de esa sección y agregá Contents, Issues y Pull requests en <strong>Read-only</strong>. Metadata ya viene activado, no hace falta agregarlo. Si elegís <strong>Public repositories</strong>, no aparecen permisos de repositorio: es normal, el acceso read-only a públicos ya está incluido. En <strong>Account permissions</strong> no agregues nada.</p>
-            <p>El lanzador usa <code>stdio --read-only --toolsets repos,issues,pull_requests</code>. Si corrés <code>./run.sh</code> interactivo, el instalador te muestra esta misma guía y te pide el token de forma oculta. Si no lo querés, <code>./run.sh --no-github</code>.</p>
+            <p>El lanzador usa <code>stdio --read-only --toolsets repos,issues,pull_requests</code>. Si corrés <code>./run.sh</code> interactivo, el instalador te muestra esta misma guía y te pide el token de forma oculta. <strong>No se ve nada al pegar</strong>; después de Enter confirma cuántos caracteres capturó. Si no lo querés, <code>./run.sh --no-github</code>.</p>
 
             <h3>Paso 6 — Arrancar los servidores MCP</h3>
             <p>En dos terminales. REA primero:</p>
@@ -1376,7 +1376,7 @@ chmod 600 ~/.config/recomp-guide/github.env
               <li><strong>All repositories</strong> or <strong>Only select repositories:</strong> selecting it reveals <strong>+ Add permissions</strong> with Contents, Issues and Pull requests. Set them to <strong>Read-only</strong>. Metadata is already enabled; you do not need to add it. All repositories also covers your private repos read-only; Only select lets you choose which ones.</li>
             </ul>
             <p>If you choose <strong>All repositories</strong> or <strong>Only select repositories</strong>, use the <strong>+ Add permissions</strong> button in that section and add Contents, Issues and Pull requests in <strong>Read-only</strong>. Metadata is already enabled, so you do not need to add it. If you choose <strong>Public repositories</strong>, no repository permissions appear: that is expected, public read-only access is already included. Under <strong>Account permissions</strong>, add nothing.</p>
-            <p>The launcher uses <code>stdio --read-only --toolsets repos,issues,pull_requests</code>. When you run <code>./run.sh</code> interactively, the installer shows this same guide and asks for the token with hidden input. If you do not want it, <code>./run.sh --no-github</code>.</p>
+            <p>The launcher uses <code>stdio --read-only --toolsets repos,issues,pull_requests</code>. When you run <code>./run.sh</code> interactively, the installer shows this same guide and asks for the token with hidden input. <strong>Nothing is shown while pasting</strong>; after Enter it confirms how many characters it captured. If you do not want it, <code>./run.sh --no-github</code>.</p>
 
             <h3>Step 6 — Start the MCP servers</h3>
             <p>In two terminals. REA first:</p>
