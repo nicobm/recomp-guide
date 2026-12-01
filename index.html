@@ -937,7 +937,7 @@
         <div class="chips">
           <span class="chip">Fedora Silverblue</span>
           <span class="chip">Fedora Workstation</span>
-          <span class="chip">Ghidra 12.1.4</span>
+          <span class="chip">Ghidra 12.1+</span>
           <span class="chip">OpenCode 2.x</span>
           <span class="chip">rea-agents 6.7+</span>
           <span class="chip">romdevtools 0.156+</span>
@@ -1092,11 +1092,10 @@ flatpak list --app --columns=application,version | grep -E 'Ghidra|opencode'</co
             <pre><code class="language-bash">toolbox create   # solo si todavía no tenés uno
 toolbox enter</code></pre>
             <p>Dentro del toolbox:</p>
-            <pre><code class="language-bash">sudo dnf install -y \
-  java-25-openjdk-devel uv nodejs npm procps-ng \
-  nodejs24 nodejs24-npm git curl
-
-# Si tu release no tiene java-25, usá java-21-openjdk-devel.</code></pre>
+            <pre><code class="language-bash">sudo dnf install -y uv nodejs npm procps-ng git curl
+sudo dnf install -y nodejs24 nodejs24-npm || echo "nodejs24 no disponible"
+sudo dnf install -y java-25-openjdk-devel || \
+  sudo dnf install -y java-21-openjdk-devel</code></pre>
             <p>Instalá los tres servidores y creá el lanzador de romdev:</p>
             <pre><code class="language-bash">mkdir -p ~/.npm-global ~/.local/bin
 
@@ -1178,7 +1177,7 @@ curl -s http://127.0.0.1:7331/healthz</code></pre>
               <table>
                 <thead><tr><th>#</th><th>Comando</th><th>Dónde</th><th>Esperado</th></tr></thead>
                 <tbody>
-                  <tr><td>1</td><td><code>flatpak list --app --columns=application,version | grep -i ghidra</code></td><td>Host</td><td><code>org.ghidra_sre.Ghidra 12.1.x</code></td></tr>
+                  <tr><td>1</td><td><code>flatpak list --app --columns=application,version | grep -i ghidra</code></td><td>Host</td><td><code>org.ghidra_sre.Ghidra 12.x</code></td></tr>
                   <tr><td>2</td><td><code>toolbox run test -x "$HOME/.npm-global/bin/rea"</code></td><td>Host</td><td>Código 0</td></tr>
                   <tr><td>3</td><td><code>toolbox run test -f /var/config/ghidra.properties</code></td><td>Host</td><td>Código 0</td></tr>
                   <tr><td>4</td><td><code>ss -ltnp | grep 8082</code></td><td>Host</td><td><code>LISTEN 127.0.0.1:8082</code></td></tr>
@@ -1235,19 +1234,17 @@ romdev-server (nativo, Node 24)</pre>
             <h3>Paso 1 — Instalar Ghidra desde COPR</h3>
             <pre><code class="language-bash">sudo dnf install -y dnf-plugins-core
 sudo dnf copr enable -y davidgf/ghidra
-sudo dnf install -y ghidra java-25-openjdk-devel
-
-# Si java-25 no está disponible:
-# sudo dnf install -y java-21-openjdk-devel
+sudo dnf install -y ghidra java-25-openjdk-devel || \
+  sudo dnf install -y ghidra java-21-openjdk-devel
 
 rpm -q ghidra
 ls /usr/lib64/ghidra/support/analyzeHeadless</code></pre>
             <p class="mini-note">Si COPR no tiene una compilación para tu release, <code>run.sh</code> descarga el ZIP oficial de Ghidra y lo deja en <code>/opt/ghidra</code> como respaldo.</p>
 
             <h3>Paso 2 — Node 24, uv y bibliotecas de soporte</h3>
-            <pre><code class="language-bash">sudo dnf install -y \
-  nodejs24 nodejs24-npm uv nodejs npm procps-ng \
-  git curl unzip mesa-libEGL mesa-libGLES
+            <pre><code class="language-bash">sudo dnf install -y uv nodejs npm procps-ng git curl unzip \
+  mesa-libEGL mesa-libGLES
+sudo dnf install -y nodejs24 nodejs24-npm || echo "nodejs24 no disponible"
 
 node-24 --version
 npm-24 --version
@@ -1329,7 +1326,7 @@ curl -s http://127.0.0.1:7331/healthz</code></pre>
               <table>
                 <thead><tr><th>#</th><th>Comando</th><th>Esperado</th></tr></thead>
                 <tbody>
-                  <tr><td>1</td><td><code>rpm -q ghidra</code></td><td><code>ghidra-12.1.x</code></td></tr>
+                  <tr><td>1</td><td><code>rpm -q ghidra</code></td><td><code>ghidra-12.x</code></td></tr>
                   <tr><td>2</td><td><code>test -x /usr/lib64/ghidra/support/analyzeHeadless</code></td><td>Código 0</td></tr>
                   <tr><td>3</td><td><code>node-24 --version</code></td><td><code>v24.x</code></td></tr>
                   <tr><td>4</td><td><code>test -x /opt/OpenCode/ai.opencode</code></td><td>Código 0</td></tr>
@@ -1556,11 +1553,10 @@ flatpak list --app --columns=application,version | grep -E 'Ghidra|opencode'</co
             <pre><code class="language-bash">toolbox create   # only if you do not have one yet
 toolbox enter</code></pre>
             <p>Inside the toolbox:</p>
-            <pre><code class="language-bash">sudo dnf install -y \
-  java-25-openjdk-devel uv nodejs npm procps-ng \
-  nodejs24 nodejs24-npm git curl
-
-# If your release does not have java-25, use java-21-openjdk-devel.</code></pre>
+            <pre><code class="language-bash">sudo dnf install -y uv nodejs npm procps-ng git curl
+sudo dnf install -y nodejs24 nodejs24-npm || echo "nodejs24 not available"
+sudo dnf install -y java-25-openjdk-devel || \
+  sudo dnf install -y java-21-openjdk-devel</code></pre>
             <p>Install the three servers and create the romdev launcher:</p>
             <pre><code class="language-bash">mkdir -p ~/.npm-global ~/.local/bin
 
@@ -1642,7 +1638,7 @@ curl -s http://127.0.0.1:7331/healthz</code></pre>
               <table>
                 <thead><tr><th>#</th><th>Command</th><th>Where</th><th>Expected</th></tr></thead>
                 <tbody>
-                  <tr><td>1</td><td><code>flatpak list --app --columns=application,version | grep -i ghidra</code></td><td>Host</td><td><code>org.ghidra_sre.Ghidra 12.1.x</code></td></tr>
+                  <tr><td>1</td><td><code>flatpak list --app --columns=application,version | grep -i ghidra</code></td><td>Host</td><td><code>org.ghidra_sre.Ghidra 12.x</code></td></tr>
                   <tr><td>2</td><td><code>toolbox run test -x "$HOME/.npm-global/bin/rea"</code></td><td>Host</td><td>Exit code 0</td></tr>
                   <tr><td>3</td><td><code>toolbox run test -f /var/config/ghidra.properties</code></td><td>Host</td><td>Exit code 0</td></tr>
                   <tr><td>4</td><td><code>ss -ltnp | grep 8082</code></td><td>Host</td><td><code>LISTEN 127.0.0.1:8082</code></td></tr>
@@ -1699,19 +1695,17 @@ romdev-server (native, Node 24)</pre>
             <h3>Step 1 — Install Ghidra from COPR</h3>
             <pre><code class="language-bash">sudo dnf install -y dnf-plugins-core
 sudo dnf copr enable -y davidgf/ghidra
-sudo dnf install -y ghidra java-25-openjdk-devel
-
-# If java-25 is not available:
-# sudo dnf install -y java-21-openjdk-devel
+sudo dnf install -y ghidra java-25-openjdk-devel || \
+  sudo dnf install -y ghidra java-21-openjdk-devel
 
 rpm -q ghidra
 ls /usr/lib64/ghidra/support/analyzeHeadless</code></pre>
             <p class="mini-note">If COPR has no build for your release, <code>run.sh</code> downloads the official Ghidra ZIP and places it in <code>/opt/ghidra</code> as a fallback.</p>
 
             <h3>Step 2 — Node 24, uv and support libraries</h3>
-            <pre><code class="language-bash">sudo dnf install -y \
-  nodejs24 nodejs24-npm uv nodejs npm procps-ng \
-  git curl unzip mesa-libEGL mesa-libGLES
+            <pre><code class="language-bash">sudo dnf install -y uv nodejs npm procps-ng git curl unzip \
+  mesa-libEGL mesa-libGLES
+sudo dnf install -y nodejs24 nodejs24-npm || echo "nodejs24 not available"
 
 node-24 --version
 npm-24 --version
@@ -1793,7 +1787,7 @@ curl -s http://127.0.0.1:7331/healthz</code></pre>
               <table>
                 <thead><tr><th>#</th><th>Command</th><th>Expected</th></tr></thead>
                 <tbody>
-                  <tr><td>1</td><td><code>rpm -q ghidra</code></td><td><code>ghidra-12.1.x</code></td></tr>
+                  <tr><td>1</td><td><code>rpm -q ghidra</code></td><td><code>ghidra-12.x</code></td></tr>
                   <tr><td>2</td><td><code>test -x /usr/lib64/ghidra/support/analyzeHeadless</code></td><td>Exit code 0</td></tr>
                   <tr><td>3</td><td><code>node-24 --version</code></td><td><code>v24.x</code></td></tr>
                   <tr><td>4</td><td><code>test -x /opt/OpenCode/ai.opencode</code></td><td>Exit code 0</td></tr>
