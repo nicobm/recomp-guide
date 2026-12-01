@@ -1019,7 +1019,7 @@ chmod 600 ~/.config/recomp-guide/github.env
             <p>La forma más rápida es abrir esta URL con los permisos ya precargados:</p>
             <pre><code class="language-text">https://github.com/settings/personal-access-tokens/new?name=recomp-guide-mcp&amp;description=Read-only+GitHub+MCP&amp;expires_in=90&amp;contents=read&amp;issues=read&amp;pull_requests=read</code></pre>
             <p>Elegí <strong>Public repositories (read-only)</strong> (u <strong>Only select repositories</strong>) y generá el token. Metadata se agrega solo.</p>
-            <p>Si usás el formulario, <strong>+ Add permissions</strong> → <strong>Repository permissions</strong> (no <strong>Account</strong>): Contents, Issues y Pull requests en <strong>Read-only</strong>. En <strong>Account permissions</strong>, todo en <strong>No access</strong>.</p>
+            <p>Si usás el formulario, cambiá a la pestaña <strong>Repositories</strong> (no <strong>Account</strong>) y después click en <strong>+ Add permissions</strong> → <strong>Select repository permissions</strong>: Contents, Issues y Pull requests en <strong>Read-only</strong>. En <strong>Account permissions</strong>, todo en <strong>No access</strong>.</p>
             <p>El lanzador usa <code>stdio --read-only --toolsets repos,issues,pull_requests</code>. Si corrés <code>./run.sh</code> interactivo, el instalador te muestra esta misma guía y te pide el token de forma oculta. Si no lo querés, <code>./run.sh --no-github</code>.</p>
 
             <h3>Paso 6 — Arrancar los servidores MCP</h3>
@@ -1366,7 +1366,7 @@ chmod 600 ~/.config/recomp-guide/github.env
             <p>The fastest way is to open this URL with the permissions already filled in:</p>
             <pre><code class="language-text">https://github.com/settings/personal-access-tokens/new?name=recomp-guide-mcp&amp;description=Read-only+GitHub+MCP&amp;expires_in=90&amp;contents=read&amp;issues=read&amp;pull_requests=read</code></pre>
             <p>Select <strong>Public repositories (read-only)</strong> (or <strong>Only select repositories</strong>) and generate the token. Metadata is added automatically.</p>
-            <p>If you use the form, <strong>+ Add permissions</strong> → <strong>Repository permissions</strong> (not <strong>Account</strong>): Contents, Issues and Pull requests in <strong>Read-only</strong>. Under <strong>Account permissions</strong>, leave everything as <strong>No access</strong>.</p>
+            <p>If you use the form, switch to the <strong>Repositories</strong> tab (not <strong>Account</strong>) and then click <strong>+ Add permissions</strong> → <strong>Select repository permissions</strong>: Contents, Issues and Pull requests in <strong>Read-only</strong>. Under <strong>Account permissions</strong>, leave everything as <strong>No access</strong>.</p>
             <p>The launcher uses <code>stdio --read-only --toolsets repos,issues,pull_requests</code>. When you run <code>./run.sh</code> interactively, the installer shows this same guide and asks for the token with hidden input. If you do not want it, <code>./run.sh --no-github</code>.</p>
 
             <h3>Step 6 — Start the MCP servers</h3>

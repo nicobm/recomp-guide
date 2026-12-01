@@ -332,9 +332,10 @@ Elegí **Public repositories (read-only)** (o **Only select repositories**), ver
 **Contents**, **Issues** y **Pull requests** estén en **Read-only** (Metadata se agrega solo)
 y generá el token.
 
-Si usás el formulario a mano, el botón **+ Add permissions** abre las categorías: elegí
-**Repository permissions** (no **Account**) y agregá Contents, Issues y Pull requests en
-**Read-only**. En **Account permissions** dejá todo en **No access**.
+Si usás el formulario a mano, cambiá primero a la pestaña **Repositories** (no **Account**)
+y después click en **+ Add permissions** → **Select repository permissions**. Agregá Contents,
+Issues y Pull requests en **Read-only** (Metadata se agrega solo). En **Account permissions**
+dejá todo en **No access**.
 
 No le des permisos de escritura: el servidor ya corre en `--read-only`.
 

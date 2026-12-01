@@ -15,7 +15,7 @@
 #
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.2.7"
+SCRIPT_VERSION="2.2.8"
 REPO_URL="https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL="https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.sh"
 OPENCODE_DESKTOP_RPM="https://opencode.ai/update/api/latest/desktop/opencode/opencode-desktop-linux-x86_64.rpm"
@@ -550,10 +550,11 @@ GitHub MCP token (fine-grained, read-only):
      Select "Public repositories (read-only)" (or "Only select repositories"),
      then click Generate token. Metadata is added automatically.
 
-  2. If you use the form manually: click "+ Add permissions" and choose
-     Repository permissions (not Account):
+  2. If you use the form manually: switch to the "Repositories" tab
+     (not "Account"), then click "+ Add permissions" -> "Select repository
+     permissions" and add:
   ${C_YELLOW}${C_BOLD}       Contents, Issues, Pull requests, Metadata${C_RESET}
-     Account permissions: No access.
+     Account permissions: No access (ignore that tab).
 
   3. Paste the token (github_pat_...) below.
      Classic tokens also work, but they include write access.
