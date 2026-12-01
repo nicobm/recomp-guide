@@ -27,16 +27,20 @@
         lang = (navigator.language || 'es').toLowerCase().indexOf('en') === 0 ? 'en' : 'es';
       }
       if (edition !== 'silverblue' && edition !== 'workstation') edition = 'silverblue';
-      if (theme !== 'light' && theme !== 'dark') {
-        theme = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-      }
+      if (theme !== 'auto' && theme !== 'light' && theme !== 'dark') theme = 'auto';
+
+      // "auto" follows the live prefers-color-scheme value from GNOME.
+      var effectiveTheme = theme === 'auto'
+        ? (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+        : theme;
 
       document.documentElement.dataset.lang = lang;
       document.documentElement.dataset.edition = edition;
-      document.documentElement.dataset.theme = theme;
+      document.documentElement.dataset.themeMode = theme;
+      document.documentElement.dataset.theme = effectiveTheme;
       document.documentElement.lang = lang;
       var meta = document.querySelector('meta[name="theme-color"]');
-      if (meta) meta.setAttribute('content', theme === 'light' ? '#f6f8fb' : '#070b10');
+      if (meta) meta.setAttribute('content', effectiveTheme === 'light' ? '#f6f8fb' : '#070b10');
     })();
   </script>
   <style>
@@ -2026,11 +2030,13 @@ curl -s http://127.0.0.1:7331/healthz
 
       var themeMedia = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
       var themeTimer = null;
+      var themeMode = root.dataset.themeMode;
+      if (themeMode !== 'auto' && themeMode !== 'light' && themeMode !== 'dark') themeMode = 'auto';
 
-      function storedTheme() {
+      function storedThemeMode() {
         try {
           var value = localStorage.getItem(LS_THEME);
-          return value === 'light' || value === 'dark' ? value : null;
+          return value === 'auto' || value === 'light' || value === 'dark' ? value : null;
         } catch (e) { return null; }
       }
 
@@ -2045,6 +2051,24 @@ curl -s http://127.0.0.1:7331/healthz
       function updateThemeColor(theme) {
         var meta = document.querySelector('meta[name="theme-color"]');
         if (meta) meta.setAttribute('content', theme === 'light' ? '#f6f8fb' : '#070b10');
+      }
+
+      function syncThemeButton() {
+        var labels = {
+          es: {
+            auto: 'Tema: automático (sigue al sistema)',
+            light: 'Tema: claro (manual)',
+            dark: 'Tema: oscuro (manual)'
+          },
+          en: {
+            auto: 'Theme: auto (follows system)',
+            light: 'Theme: light (manual)',
+            dark: 'Theme: dark (manual)'
+          }
+        };
+        var label = labels[state.lang][themeMode];
+        themeBtn.setAttribute('aria-label', label);
+        themeBtn.setAttribute('title', label);
       }
 
       function applyTheme(theme, animate) {
@@ -2062,30 +2086,36 @@ curl -s http://127.0.0.1:7331/healthz
         updateThemeColor(theme);
       }
 
+      function applyThemeMode(mode, animate) {
+        if (mode !== 'auto' && mode !== 'light' && mode !== 'dark') return;
+        themeMode = mode;
+        root.dataset.themeMode = mode;
+        applyTheme(mode === 'auto' ? systemTheme() : mode, animate);
+        syncThemeButton();
+      }
+
       themeBtn.addEventListener('click', function () {
-        var next = currentTheme() === 'dark' ? 'light' : 'dark';
-        applyTheme(next, true);
+        // auto -> light -> dark -> auto
+        var order = ['auto', 'light', 'dark'];
+        var next = order[(order.indexOf(themeMode) + 1) % order.length];
+        applyThemeMode(next, true);
         try {
-          if (next === systemTheme()) localStorage.removeItem(LS_THEME);
+          if (next === 'auto') localStorage.removeItem(LS_THEME);
           else localStorage.setItem(LS_THEME, next);
         } catch (e) {}
       });
 
       if (themeMedia) {
         var onSystemThemeChange = function (event) {
-          var next = event.matches ? 'dark' : 'light';
-          var override = storedTheme();
-          if (override && override !== next) return;
-          if (override) {
-            try { localStorage.removeItem(LS_THEME); } catch (e) {}
-          }
-          applyTheme(next, true);
+          // Only "auto" follows GNOME. A manual light/dark choice stays put.
+          if (themeMode !== 'auto') return;
+          applyTheme(event.matches ? 'dark' : 'light', true);
         };
         if (themeMedia.addEventListener) themeMedia.addEventListener('change', onSystemThemeChange);
         else if (themeMedia.addListener) themeMedia.addListener(onSystemThemeChange);
       }
 
-      applyTheme(storedTheme() || systemTheme(), false);
+      applyThemeMode(storedThemeMode() || themeMode, false);
 
       /* ---------- Language and edition ---------- */
 
@@ -2110,6 +2140,7 @@ curl -s http://127.0.0.1:7331/healthz
         var meta = document.querySelector('meta[name="description"]');
         if (meta) meta.setAttribute('content', t('desc'));
         updateCopyLabels();
+        syncThemeButton();
       }
 
       function setLang(lang, persist) {
@@ -2121,6 +2152,7 @@ curl -s http://127.0.0.1:7331/healthz
           button.setAttribute('aria-pressed', button.getAttribute('data-set-lang') === lang ? 'true' : 'false');
         });
         applyTranslations();
+        menuBtn.setAttribute('aria-label', document.body.classList.contains('nav-open') ? t('menuClose') : t('menuOpen'));
         rebuildToc();
         updateScroll();
         if (persist) persistState();
