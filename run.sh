@@ -15,11 +15,13 @@
 #
 set -Eeuo pipefail
 
-SCRIPT_VERSION="2.1.0"
+SCRIPT_VERSION="2.2.0"
 REPO_URL="https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL="https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.sh"
 OPENCODE_DESKTOP_RPM="https://opencode.ai/update/api/latest/desktop/opencode/opencode-desktop-linux-x86_64.rpm"
 GHIDRA_COPR="davidgf/ghidra"
+GITHUB_MCP_REPO="github/github-mcp-server"
+GITHUB_MCP_TOOLSETS="repos,issues,pull_requests"
 NPM_ALLOW_SCRIPTS="romdevtools,@kmamal/sdl,native-gles,@scarf/scarf,native-dawn"
 MCP_REA_URL="http://127.0.0.1:8082/mcp"
 MCP_ROMDEV_URL="http://127.0.0.1:7331/mcp"
@@ -28,6 +30,7 @@ ASSUME_YES=0
 DRY_RUN=0
 INSTALL_SERVICES=1
 UNINSTALL=0
+INSTALL_GITHUB=1
 WITH_CLI=0
 MCP_VERIFY_FAILED=0
 
@@ -73,6 +76,7 @@ ${C_BOLD}Options${C_RESET}
       --dry-run     Print the plan and exit
       --uninstall   Stop and remove the systemd user services only
       --no-services Do not install the systemd user services
+      --no-github   Do not install the GitHub MCP server
       --with-cli    Also install the OpenCode terminal CLI
   -h, --help        Show this help
 
@@ -90,6 +94,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY_RUN=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     --no-services) INSTALL_SERVICES=0; shift ;;
+    --no-github) INSTALL_GITHUB=0; shift ;;
     --with-cli) WITH_CLI=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "Unknown option: $1 (use --help)" ;;
@@ -227,6 +232,26 @@ servers["romdev"] = {
     "url": "http://127.0.0.1:7331/mcp",
     "oauth": False,
 }
+
+github_launcher = os.path.expanduser("~/.local/bin/recomp-start-github")
+github_env = os.path.expanduser("~/.config/recomp-guide/github.env")
+github_ready = os.path.exists(github_launcher)
+if github_ready:
+    github_ready = False
+    try:
+        with open(github_env, "r", encoding="utf-8", errors="ignore") as handle:
+            for line in handle:
+                if line.startswith("GITHUB_PERSONAL_ACCESS_TOKEN=") and line.split("=", 1)[1].strip():
+                    github_ready = True
+                    break
+    except OSError:
+        pass
+if github_ready:
+    servers["github"] = {
+        "type": "local",
+        "command": [github_launcher],
+        "enabled": True,
+    }
 
 directory = os.path.dirname(os.path.abspath(path))
 os.makedirs(directory, exist_ok=True)
@@ -369,6 +394,8 @@ if command -v opencode >/dev/null 2>&1; then printf "  opencode CLI: "; opencode
 printf "  rea:        "; "\$HOME/.npm-global/bin/rea" --version 2>/dev/null || echo missing
 printf "  mcp-proxy:  "; "\$HOME/.local/bin/mcp-proxy" --version 2>/dev/null || echo missing
 printf "  romdev:     "; test -x "\$HOME/.local/bin/romdev-server" && echo ready || echo missing
+printf "  github-mcp: "; test -x "\$HOME/.local/bin/github-mcp-server" && echo ready || echo missing
+printf "  github tok: "; grep -q '^GITHUB_PERSONAL_ACCESS_TOKEN=.' "\$HOME/.config/recomp-guide/github.env" 2>/dev/null && echo configured || echo missing
 echo
 echo "-- HTTP --"
 printf "  rea  /mcp:  "; if curl -fsS -m 5 -o /dev/null \\
@@ -501,6 +528,110 @@ install_ghidra_tarball() {
   ok "Ghidra installed in /opt/ghidra"
 }
 
+setup_github_mcp() {
+  [ "$INSTALL_GITHUB" -eq 1 ] || return 0
+
+  local bin="$HOME/.local/bin/github-mcp-server"
+  local launcher="$HOME/.local/bin/recomp-start-github"
+  local env_file="$HOME/.config/recomp-guide/github.env"
+  local arch_suffix=""
+
+  log "Installing the GitHub MCP server"
+  mkdir -p "$HOME/.local/bin"
+  case "$ARCH" in
+    x86_64) arch_suffix="Linux_x86_64" ;;
+    aarch64) arch_suffix="Linux_arm64" ;;
+    *)
+      warn "GitHub MCP: unsupported architecture $ARCH; skipping"
+      return 0
+      ;;
+  esac
+
+  if [ -x "$bin" ]; then
+    ok "github-mcp-server already installed"
+  else
+    local api="https://api.github.com/repos/$GITHUB_MCP_REPO/releases/latest"
+    local tag version base tmp asset checksums expected actual
+    if ! tag="$(curl -fsSL --max-time 30 "$api" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])' 2>/dev/null)"; then
+      warn "Could not resolve the latest github-mcp-server release; skipping"
+      return 0
+    fi
+    [ -n "$tag" ] || { warn "Empty github-mcp-server release tag; skipping"; return 0; }
+
+    version="${tag#v}"
+    asset="github-mcp-server_${arch_suffix}.tar.gz"
+    checksums="github-mcp-server_${version}_checksums.txt"
+    base="https://github.com/$GITHUB_MCP_REPO/releases/download/$tag"
+    tmp="$(mktemp -d)"
+
+    if ! curl -fsSL --retry 3 --max-time 180 -o "$tmp/$asset" "$base/$asset" ||
+       ! curl -fsSL --retry 3 --max-time 60 -o "$tmp/$checksums" "$base/$checksums"; then
+      warn "Could not download github-mcp-server $tag; skipping"
+      rm -rf "$tmp"
+      return 0
+    fi
+
+    expected="$(awk -v f="$asset" '{ n=$2; sub(/^\*/, "", n); if (n == f) { print $1; exit } }' "$tmp/$checksums")"
+    actual="$(sha256sum "$tmp/$asset" | awk '{print $1}')"
+    if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
+      warn "Checksum verification failed for $asset; skipping"
+      rm -rf "$tmp"
+      return 0
+    fi
+
+    if ! tar -xzf "$tmp/$asset" -C "$tmp" github-mcp-server ||
+       ! install -m 0755 "$tmp/github-mcp-server" "$bin"; then
+      warn "Could not install github-mcp-server; skipping"
+      rm -rf "$tmp"
+      return 0
+    fi
+    rm -rf "$tmp"
+    ok "github-mcp-server $tag installed at $bin"
+  fi
+
+  "$bin" --version >/dev/null 2>&1 || warn "github-mcp-server does not run; check $bin"
+
+  mkdir -p "$(dirname "$env_file")"
+  chmod 700 "$(dirname "$env_file")" 2>/dev/null || true
+
+  local token="${GITHUB_PERSONAL_ACCESS_TOKEN:-}"
+  if [ -z "$token" ] && [ -s "$env_file" ]; then
+    token="$(sed -n 's/^GITHUB_PERSONAL_ACCESS_TOKEN=//p' "$env_file" | head -n1)"
+  fi
+  if [ -z "$token" ] && [ -t 0 ] && [ "$ASSUME_YES" -eq 0 ]; then
+    printf 'GitHub personal access token (optional, hidden, Enter to skip): ' >&2
+    IFS= read -rs token || token=""
+    printf '\n' >&2
+  fi
+
+  if [ -n "$token" ]; then
+    ( umask 077; printf 'GITHUB_PERSONAL_ACCESS_TOKEN=%s\n' "$token" > "$env_file" )
+    chmod 600 "$env_file"
+    ok "GitHub token stored in $env_file"
+  else
+    warn "No GitHub token configured; github MCP will not be added to OpenCode."
+    warn "  Create $env_file with GITHUB_PERSONAL_ACCESS_TOKEN=ghp_... and chmod 600"
+  fi
+  unset token
+
+  cat > "$launcher" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+env_file="$HOME/.config/recomp-guide/github.env"
+if [ -f "$env_file" ]; then
+  GITHUB_PERSONAL_ACCESS_TOKEN="$(sed -n 's/^GITHUB_PERSONAL_ACCESS_TOKEN=//p' "$env_file" | head -n1)"
+  export GITHUB_PERSONAL_ACCESS_TOKEN
+fi
+if [ -z "${GITHUB_PERSONAL_ACCESS_TOKEN:-}" ]; then
+  echo "recomp-start-github: missing GITHUB_PERSONAL_ACCESS_TOKEN in $env_file" >&2
+  exit 1
+fi
+exec "$HOME/.local/bin/github-mcp-server" stdio --read-only --toolsets repos,issues,pull_requests
+EOF
+  chmod +x "$launcher"
+  ok "Launcher: recomp-start-github (read-only)"
+}
+
 install_workstation() {
   log "Installing base packages"
   run_sudo dnf install -y --setopt=install_weak_deps=False \
@@ -613,6 +744,8 @@ EOF
     ok "romdev-server launcher created with $node24"
   fi
 
+  setup_github_mcp
+
   log "Writing OpenCode configuration"
   local config_path="$HOME/.config/opencode/opencode.json"
   merge_opencode_config "$config_path"
@@ -703,10 +836,11 @@ Plan for Fedora Workstation:
   6. $( [ "$WITH_CLI" -eq 1 ] && printf 'Also install the OpenCode terminal CLI.' || printf 'Skip the terminal CLI (use --with-cli to add it).' )
   7. Install mcp-proxy (uv), rea-agents + the REA skill, romdevtools (npm-24).
   8. Create ~/.local/bin/romdev-server.
-  9. Write ~/.config/opencode/opencode.json.
- 10. Create ~/.local/bin/recomp-start-mcp, recomp-start-romdev and recomp-doctor.
- 11. $( [ "$INSTALL_SERVICES" -eq 1 ] && printf 'Install and start the systemd user services.' || printf 'Skip the systemd user services (--no-services).' )
- 12. Smoke-test both MCP endpoints.
+  9. $( [ "$INSTALL_GITHUB" -eq 1 ] && printf 'Install the GitHub MCP server (read-only, token in a 600 file).' || printf 'Skip the GitHub MCP server (--no-github).' )
+ 10. Write ~/.config/opencode/opencode.json.
+ 11. Create ~/.local/bin/recomp-start-mcp, recomp-start-romdev, recomp-start-github and recomp-doctor.
+ 12. $( [ "$INSTALL_SERVICES" -eq 1 ] && printf 'Install and start the systemd user services.' || printf 'Skip the systemd user services (--no-services).' )
+ 13. Smoke-test both MCP endpoints.
 EOF
   echo
   dim "Dry run: nothing was changed."

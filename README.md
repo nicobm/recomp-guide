@@ -14,10 +14,10 @@ Nada de capas intermedias: todo vive en tu `$HOME` o en paquetes del sistema, ha
 
 ```
 OpenCode Desktop (GUI)
-   │  HTTP → http://127.0.0.1:8082/mcp        HTTP → http://127.0.0.1:7331/mcp
-   ▼                                            ▼
-mcp-proxy (nativo)                          romdev-server (Node 24)
-   │  stdio
+   │  HTTP → http://127.0.0.1:8082/mcp    HTTP → http://127.0.0.1:7331/mcp    stdio
+   ▼                                        ▼                                  ▼
+mcp-proxy (nativo)                      romdev-server (Node 24)       github-mcp-server
+   │  stdio                                                                  (read-only)
    ▼
 rea mcp (nativo)
    │  GHIDRA_INSTALL_DIR=/usr/lib64/ghidra
@@ -51,16 +51,18 @@ Ghidra nativo (COPR)
 
 ### 1. Qué vas a montar
 
-Dos servidores MCP independientes, ambos nativos:
+Tres servidores MCP, todos nativos:
 
 - **REA** (`rea-agents`) escucha en `127.0.0.1:8082` a través de `mcp-proxy`, que traduce
   HTTP a stdio. REA lanza Ghidra en modo headless para analizar binarios, pero también puede
   usar Hopper, IDA, JADX o Kuna si los configurás.
 - **romdev** (`romdevtools`) escucha en `127.0.0.1:7331` y trae compiladores, emuladores y
   motores de análisis (Rizin y Ghidra) compilados a WASM. No toca el Ghidra del sistema.
+- **GitHub MCP** (`github-mcp-server`) corre por **stdio** y le da al agente búsqueda de
+  código, issues y pull requests. Es **read-only** y usa un token propio.
 
-OpenCode Desktop los consume como servidores `remote` y no necesita permisos especiales:
-solo abre conexiones HTTP al loopback.
+OpenCode Desktop consume REA y romdev como servidores `remote` por loopback, y lanza el
+GitHub MCP como proceso local. Ninguno necesita permisos especiales.
 
 **La idea central:** todo corre con tu usuario, en el mismo sistema de archivos y la misma
 red. No hay que sincronizar un host inmutable con un contenedor. El costo es que no hay
@@ -137,7 +139,8 @@ chmod +x run.sh
 | `--dry-run` | Muestra el plan y no cambia nada. |
 | `--yes` | No pide confirmación. |
 | `--no-services` | No instala los servicios systemd; arrancás los lanzadores a mano. |
-| `--uninstall` | Detiene y elimina solo los servicios de usuario; no toca paquetes, REA ni romdev. |
+| `--no-github` | No instala el GitHub MCP server. |
+| `--uninstall` | Detiene y elimina solo los servicios de usuario; no toca paquetes, REA, romdev ni GitHub MCP. |
 | `--with-cli` | Además de la GUI, instala el CLI de OpenCode. |
 
 **Qué instala y configura:**
@@ -150,10 +153,11 @@ chmod +x run.sh
 4. Ghidra desde COPR `davidgf/ghidra`; si falla, baja el ZIP oficial a `/opt/ghidra`.
 5. OpenCode Desktop desde el RPM oficial.
 6. `mcp-proxy`, `rea-agents` + el skill de REA, y `romdevtools`.
-7. `~/.config/opencode/opencode.json` con los dos servidores MCP.
-8. Lanzadores `recomp-start-mcp`, `recomp-start-romdev` y `recomp-doctor`.
-9. Servicios de usuario `recomp-mcp` y `recomp-romdev`, habilitados y arrancados.
-10. Un smoke test real de ambos endpoints MCP.
+7. `github-mcp-server` en modo read-only y el lanzador `recomp-start-github`.
+8. `~/.config/opencode/opencode.json` con rea, romdev y github.
+9. Lanzadores `recomp-start-mcp`, `recomp-start-romdev`, `recomp-start-github` y `recomp-doctor`.
+10. Servicios de usuario `recomp-mcp` y `recomp-romdev`, habilitados y arrancados.
+11. Un smoke test real de los endpoints de REA y romdev.
 
 El log completo queda en `~/.cache/recomp-guide/install-*.log`.
 
@@ -292,7 +296,41 @@ Guardá esto en `~/.config/opencode/opencode.json`:
 
 OpenCode 2.x usa el formato `mcp.servers` con `type: "remote"`.
 
-#### 6.8 Servicios de usuario
+#### 6.8 GitHub MCP (recomendado)
+
+Agrega búsqueda de código, issues y pull requests de GitHub. Es el complemento natural de
+romdev para proyectos de descompilación por coincidencia: el agente puede leer cómo otro
+proyecto resolvió una función sin que vos copies y pegues.
+
+`run.sh` instala el binario oficial en `~/.local/bin/github-mcp-server` y crea el lanzador
+`recomp-start-github`, que corre en modo **read-only** y con los toolsets mínimos:
+
+```bash
+github-mcp-server stdio --read-only --toolsets repos,issues,pull_requests
+```
+
+El token **no** va en `opencode.json`. Se guarda en un archivo aparte con permisos 600:
+
+```bash
+install -m 700 -d ~/.config/recomp-guide
+read -rsp "GitHub token: " GH_TOKEN; echo
+printf 'GITHUB_PERSONAL_ACCESS_TOKEN=%s\n' "$GH_TOKEN" > ~/.config/recomp-guide/github.env
+unset GH_TOKEN
+chmod 600 ~/.config/recomp-guide/github.env
+```
+
+Creá un token fine-grained en <https://github.com/settings/personal-access-tokens/new> con
+acceso **de solo lectura** a los repositorios que necesites (públicos o los tuyos). No le des
+permisos de escritura: el servidor ya corre en `--read-only`.
+
+Después volvé a correr `./run.sh` para que agregue la entrada `github` a la configuración de
+OpenCode. Si lo corrés de forma interactiva, el instalador te pide el token con la entrada
+oculta. Verificá con `/mcp`: debe aparecer `github` conectado. `recomp-doctor` muestra
+`github-mcp: ready` y `github tok: configured`.
+
+Si no querés el servidor, usá `./run.sh --no-github`.
+
+#### 6.9 Servicios de usuario
 
 ```bash
 mkdir -p ~/.config/systemd/user
@@ -408,6 +446,8 @@ fallo. Corré `/reload` o cerrá y volvé a abrir la app con los servicios ya ac
 | dnf avisa `checksum doesn't match` en un mirror | Mirror desincronizado | Reintentá; si persiste, cambiá de mirror |
 | `run.sh` queda en “Selecting a JDK” | Un repo de terceros (por ejemplo `ladybird`) pide importar una clave GPG y `dnf` espera una confirmación que el script ocultaba | Ya está corregido (`dnf info </dev/null`); si persiste, deshabilitá ese repo con `sudo dnf config-manager setopt <repo>.enabled=0` o importá su clave |
 | La GUI no abre | Falta una biblioteca del sistema | Ejecutá `/opt/OpenCode/ai.opencode` en una terminal y leé el error |
+| `github` no aparece en `/mcp` | Falta el token o no se volvió a correr `run.sh` | Creá `~/.config/recomp-guide/github.env` y volvé a correr `./run.sh` |
+| `github` falla con 401 | Token inválido, vencido o sin permisos | Generá otro token fine-grained y actualizá el env file |
 
 ---
 
@@ -423,6 +463,9 @@ fallo. Corré `/reload` o cerrá y volvé a abrir la app con los servicios ya ac
    ejecutan con tu usuario. Instalá versiones publicadas y revisá los avisos.
 4. **La VM es el límite.** Snapshot antes de probar binarios desconocidos y descartá la VM si
    algo se comporta raro. Analizá solo binarios y ROMs que tengas derecho a usar.
+5. **Token de GitHub.** Vive en `~/.config/recomp-guide/github.env` con permisos 600 y el
+   servidor corre en `--read-only`. No lo pegues en `opencode.json`, en un prompt ni en un
+   commit. Si se filtra, revocalo y regeneralo.
 
 ---
 
@@ -468,6 +511,8 @@ durante la instalación, en tu terminal; el agente nunca la ve.
 | Actualizar romdev | `npm-24 update -g romdevtools` |
 | Reparar todo | `./run.sh` |
 | Quitar los servicios | `./run.sh --uninstall` |
+| Actualizar GitHub MCP | Borrá `~/.local/bin/github-mcp-server` y volvé a correr `./run.sh` |
+| Quitar GitHub MCP | Borrá el binario y el lanzador, quitá `github` de `opencode.json` y borrá `github.env` |
 
 Después de actualizar, reiniciá los servicios y recargá OpenCode:
 
