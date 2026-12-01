@@ -1017,8 +1017,8 @@ chmod 600 ~/.config/recomp-guide/github.env
             <p>Creá un token fine-grained en <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">GitHub → Developer settings</a>:</p>
             <ul>
               <li><strong>Repository access:</strong> Public repositories (read-only) u Only select repositories.</li>
-              <li><strong>Permisos (todos Read-only):</strong> Contents, Issues, Pull requests, Metadata.</li>
-              <li><strong>Todo lo demás:</strong> No access.</li>
+              <li><strong>Repository permissions (todos Read-only):</strong> Contents, Issues, Pull requests, Metadata.</li>
+              <li><strong>Account permissions:</strong> No access (dejá todo sin marcar).</li>
             </ul>
             <p>El lanzador usa <code>stdio --read-only --toolsets repos,issues,pull_requests</code>. Si corrés <code>./run.sh</code> interactivo, el instalador te muestra esta misma guía y te pide el token de forma oculta. Si no lo querés, <code>./run.sh --no-github</code>.</p>
 
@@ -1364,8 +1364,8 @@ chmod 600 ~/.config/recomp-guide/github.env
             <p>Create a fine-grained token at <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">GitHub → Developer settings</a>:</p>
             <ul>
               <li><strong>Repository access:</strong> Public repositories (read-only), or Only select repositories.</li>
-              <li><strong>Permissions (all Read-only):</strong> Contents, Issues, Pull requests, Metadata.</li>
-              <li><strong>Everything else:</strong> No access.</li>
+              <li><strong>Repository permissions (all Read-only):</strong> Contents, Issues, Pull requests, Metadata.</li>
+              <li><strong>Account permissions:</strong> No access (leave every box unchecked).</li>
             </ul>
             <p>The launcher uses <code>stdio --read-only --toolsets repos,issues,pull_requests</code>. When you run <code>./run.sh</code> interactively, the installer shows this same guide and asks for the token with hidden input. If you do not want it, <code>./run.sh --no-github</code>.</p>
 

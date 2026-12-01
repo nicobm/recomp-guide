@@ -322,8 +322,8 @@ chmod 600 ~/.config/recomp-guide/github.env
 Creá un token fine-grained en <https://github.com/settings/personal-access-tokens/new>:
 
 - **Repository access:** Public repositories (read-only), o Only select repositories.
-- **Permissions (todas Read-only):** Contents, Issues, Pull requests, Metadata.
-- **Todo lo demás:** No access.
+- **Repository permissions (todas Read-only):** Contents, Issues, Pull requests, Metadata.
+- **Account permissions:** No access (dejá todo sin marcar).
 
 No le des permisos de escritura: el servidor ya corre en `--read-only`.
 
