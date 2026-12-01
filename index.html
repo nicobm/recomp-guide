@@ -1,25 +1,40 @@
 <!doctype html>
-<html lang="es" data-theme="dark">
+<html lang="es" data-theme="dark" data-lang="es" data-edition="silverblue">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#070b10">
-  <meta name="description" content="Guía para montar OpenCode + Ghidra + REA + romdevtools en Fedora Silverblue: ingeniería inversa, ROMs, descompilación y recompilación.">
+  <meta name="description" content="Guía bilingüe para montar OpenCode + Ghidra + REA + romdev en Fedora Silverblue o Fedora Workstation: Flatpak, COPR, MCP, ingeniería inversa y recompilación.">
   <meta property="og:title" content="OpenCode + Ghidra + REA + romdev">
-  <meta property="og:description" content="Guía de ingeniería inversa y recompilación de videojuegos en Fedora Silverblue.">
+  <meta property="og:description" content="Dos ediciones de Fedora, un mismo entorno de ingeniería inversa y recompilación.">
   <meta property="og:type" content="website">
-  <title>OpenCode + Ghidra + REA + romdev · Guía</title>
+  <title>OpenCode + Ghidra + REA + romdev · Fedora Silverblue &amp; Workstation</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b0f14'/%3E%3Cpath d='M18 44V20h13c7 0 11 3.6 11 9.2 0 4.2-2.3 7.1-6.2 8.3L44 44h-8.4l-6.7-6H26v6h-8Zm8-12h5c2.5 0 4-1.1 4-3.1S33.5 26 31 26h-5v6Z' fill='%234ade80'/%3E%3C/svg%3E">
   <script>
-    /* Aplica el tema guardado antes del primer pintado para evitar el flash del palette incorrecto. */
     (function () {
-      var theme;
-      try { theme = localStorage.getItem('rea-guide-theme'); } catch (e) {}
+      var lang, edition, theme, params;
+      try { params = new URLSearchParams(window.location.search); } catch (e) { params = null; }
+      try { lang = localStorage.getItem('recomp-guide-lang'); } catch (e) {}
+      try { edition = localStorage.getItem('recomp-guide-edition'); } catch (e) {}
+      try { theme = localStorage.getItem('recomp-guide-theme'); } catch (e) {}
+
+      if (params) {
+        if (params.get('lang') === 'es' || params.get('lang') === 'en') lang = params.get('lang');
+        if (params.get('edition') === 'silverblue' || params.get('edition') === 'workstation') edition = params.get('edition');
+      }
+      if (lang !== 'es' && lang !== 'en') {
+        lang = (navigator.language || 'es').toLowerCase().indexOf('en') === 0 ? 'en' : 'es';
+      }
+      if (edition !== 'silverblue' && edition !== 'workstation') edition = 'silverblue';
       if (theme !== 'light' && theme !== 'dark') {
         theme = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
       }
+
+      document.documentElement.dataset.lang = lang;
+      document.documentElement.dataset.edition = edition;
       document.documentElement.dataset.theme = theme;
+      document.documentElement.lang = lang;
       var meta = document.querySelector('meta[name="theme-color"]');
       if (meta) meta.setAttribute('content', theme === 'light' ? '#f6f8fb' : '#070b10');
     })();
@@ -41,6 +56,7 @@
       --accent-3: #c084fc;
       --accent-soft: rgba(74, 222, 128, .12);
       --accent-line: rgba(74, 222, 128, .45);
+      --warn: #f59e0b;
       --grid: rgba(255, 255, 255, .045);
       --code-bg: #080d13;
       --shadow: 0 24px 60px rgba(0, 0, 0, .42);
@@ -50,7 +66,6 @@
       --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
       --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     }
-
     :root[data-theme="light"] {
       color-scheme: light;
       --bg: #f6f8fb;
@@ -67,16 +82,12 @@
       --accent-3: #7c3aed;
       --accent-soft: rgba(15, 138, 74, .10);
       --accent-line: rgba(15, 138, 74, .40);
+      --warn: #b45309;
       --grid: rgba(15, 23, 42, .05);
       --code-bg: #0b1118;
       --shadow: 0 24px 60px rgba(15, 23, 42, .10);
       --shadow-soft: 0 10px 30px rgba(15, 23, 42, .07);
     }
-
-    /*
-     * Transición de tema: solo se activa durante ~240 ms después de un cambio.
-     * Fuera de esa ventana, los hover/transform normales siguen intactos.
-     */
     html.theme-transition,
     html.theme-transition *,
     html.theme-transition *::before,
@@ -87,10 +98,8 @@
         color 240ms cubic-bezier(0.4, 0, 0.2, 1),
         box-shadow 240ms cubic-bezier(0.4, 0, 0.2, 1),
         fill 240ms cubic-bezier(0.4, 0, 0.2, 1),
-        stroke 240ms cubic-bezier(0.4, 0, 0.2, 1),
-        outline-color 240ms cubic-bezier(0.4, 0, 0.2, 1) !important;
+        stroke 240ms cubic-bezier(0.4, 0, 0.2, 1) !important;
     }
-
     *, *::before, *::after { box-sizing: border-box; }
     [hidden] { display: none !important; }
     html { scroll-behavior: smooth; }
@@ -118,7 +127,6 @@
     a { color: var(--accent-2); text-decoration-thickness: 1px; text-underline-offset: 3px; }
     a:hover { color: var(--accent); }
     :focus-visible { outline: 2px solid var(--accent-2); outline-offset: 3px; border-radius: 6px; }
-    img { max-width: 100%; height: auto; }
     button, input { font: inherit; }
 
     .skip-link {
@@ -215,6 +223,28 @@
     :root[data-theme="dark"] .icon-moon { display: none; }
     :root[data-theme="light"] .icon-sun { display: none; }
 
+    .lang-switch {
+      display: inline-flex;
+      padding: 2px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--card);
+      gap: 2px;
+    }
+    .lang-switch button {
+      padding: 5px 8px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 750;
+      cursor: pointer;
+    }
+    .lang-switch button:hover { color: var(--text); }
+    .lang-switch button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+
     .layout {
       max-width: 1440px;
       margin: 0 auto;
@@ -246,10 +276,7 @@
       min-height: 0;
       overflow: hidden;
     }
-    .search {
-      position: relative;
-      flex: 0 0 auto;
-    }
+    .search { position: relative; flex: 0 0 auto; }
     .search svg {
       position: absolute;
       left: 11px;
@@ -342,7 +369,7 @@
       position: relative;
       isolation: isolate;
       overflow: hidden;
-      margin-bottom: 36px;
+      margin-bottom: 26px;
       padding: clamp(24px, 4.6vw, 46px);
       border: 1px solid var(--border);
       border-radius: 24px;
@@ -385,7 +412,7 @@
     }
     .hero h1 {
       margin: 0;
-      max-width: 20ch;
+      max-width: 22ch;
       font-size: clamp(2.1rem, 5.2vw, 3.45rem);
       line-height: 1.04;
       letter-spacing: -.045em;
@@ -398,7 +425,7 @@
       color: transparent;
     }
     .hero p {
-      max-width: 68ch;
+      max-width: 70ch;
       margin: 18px 0 0;
       color: var(--muted);
       font-size: clamp(14.5px, 1.5vw, 16.5px);
@@ -450,6 +477,58 @@
     .btn.primary:hover { color: #04120a; filter: brightness(1.05); }
     .btn svg { width: 16px; height: 16px; }
 
+    .edition-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin: 0 0 30px;
+      padding: 6px;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      background: var(--card);
+      box-shadow: var(--shadow-soft);
+    }
+    .edition-tab {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 14px;
+      border: 1px solid transparent;
+      border-radius: 11px;
+      background: transparent;
+      color: var(--muted);
+      text-align: left;
+      cursor: pointer;
+      transition: background .16s ease, border-color .16s ease, color .16s ease;
+    }
+    .edition-tab:hover { background: var(--card-2); color: var(--text); }
+    .edition-tab[aria-selected="true"] {
+      background: var(--accent-soft);
+      border-color: var(--accent-line);
+      color: var(--text);
+    }
+    .edition-tab .tab-icon {
+      flex: 0 0 auto;
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      display: grid;
+      place-items: center;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 800;
+      color: #04120a;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    }
+    .edition-tab strong { display: block; font-size: 14px; line-height: 1.2; }
+    .edition-tab small { display: block; margin-top: 2px; color: var(--muted-2); font-size: 11.5px; font-weight: 500; }
+
+    [data-lang-block], [data-edition-panel] { display: none; }
+    html[data-lang="es"] [data-lang-block="es"],
+    html[data-lang="en"] [data-lang-block="en"] { display: block; }
+    html[data-edition="silverblue"] [data-edition-panel="silverblue"],
+    html[data-edition="workstation"] [data-edition-panel="workstation"] { display: block; }
+
     .markdown-body {
       font-size: 16px;
       line-height: 1.74;
@@ -499,10 +578,8 @@
       opacity: 0;
       transition: opacity .14s ease, color .14s ease;
     }
-    .markdown-body h1:hover .heading-anchor,
     .markdown-body h2:hover .heading-anchor,
     .markdown-body h3:hover .heading-anchor,
-    .markdown-body h4:hover .heading-anchor,
     .heading-anchor:focus { opacity: 1; }
     .heading-anchor:hover { color: var(--accent); }
     .markdown-body p { margin: 0 0 1.05rem; }
@@ -614,6 +691,59 @@
     .markdown-body tbody tr:last-child td { border-bottom: 0; }
     .markdown-body td code, .markdown-body th code { white-space: nowrap; }
 
+    .lead { max-width: 72ch; color: var(--muted); font-size: 16.5px; }
+    .compare-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      margin: 1.3rem 0;
+    }
+    .compare-card {
+      padding: 18px;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      background: color-mix(in srgb, var(--card) 82%, transparent);
+    }
+    .compare-card h3 { margin-top: 0; }
+    .compare-card p { color: var(--muted); font-size: 14px; }
+    .compare-card ul { margin-bottom: 0; font-size: 13.5px; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 10px;
+      padding: 3px 8px;
+      border: 1px solid var(--accent-line);
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: .03em;
+      text-transform: uppercase;
+    }
+    .callout {
+      margin: 1.3rem 0;
+      padding: 14px 16px;
+      border: 1px solid var(--border-strong);
+      border-left: 3px solid var(--accent-2);
+      border-radius: 0 12px 12px 0;
+      background: color-mix(in srgb, var(--accent-2) 7%, transparent);
+      color: var(--muted);
+    }
+    .callout p:last-child { margin-bottom: 0; }
+    .callout strong { color: var(--text); }
+    .callout.warn { border-left-color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, transparent); }
+    .diagram {
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: #c7d7e8;
+    }
+    .edition-panel > h2:first-child { margin-top: 0; }
+    .edition-panel h2 { scroll-margin-top: calc(var(--topbar) + 26px); }
+    .mini-note { color: var(--muted-2); font-size: 13px; }
+
     .page-footer {
       margin-top: 54px;
       padding-top: 20px;
@@ -627,29 +757,6 @@
     }
     .page-footer a { color: var(--muted); }
     .page-footer a:hover { color: var(--accent); }
-
-    .skeleton { padding: 12px 0; }
-    .skeleton-line {
-      height: 14px;
-      margin: 12px 0;
-      border-radius: 7px;
-      background: linear-gradient(90deg, var(--card-2) 20%, var(--border) 38%, var(--card-2) 56%);
-      background-size: 220% 100%;
-      animation: shimmer 1.35s linear infinite;
-    }
-    .skeleton-line.w40 { width: 40%; height: 28px; }
-    .skeleton-line.w70 { width: 70%; }
-    .skeleton-line.w90 { width: 90%; }
-    @keyframes shimmer { to { background-position: -220% 0; } }
-
-    .error-card {
-      padding: 26px;
-      border: 1px solid rgba(248, 113, 113, .35);
-      border-radius: 16px;
-      background: rgba(248, 113, 113, .06);
-    }
-    .error-card h2 { margin-top: 0; border: 0; padding-left: 0; color: #f87171; }
-    .error-card code { white-space: break-spaces; }
 
     #toTop {
       position: fixed;
@@ -691,7 +798,6 @@
     @media (max-width: 1040px) {
       .layout { grid-template-columns: 264px minmax(0, 1fr); gap: 28px; }
     }
-
     @media (max-width: 900px) {
       .topbar-inner { padding: 0 16px; }
       #menuBtn { display: inline-grid; }
@@ -718,8 +824,13 @@
       body.nav-open .overlay { opacity: 1; pointer-events: auto; }
       main { max-width: none; }
       .hero { border-radius: 20px; }
+      .compare-grid { grid-template-columns: 1fr; }
     }
-
+    @media (max-width: 620px) {
+      .lang-switch button { padding: 5px 6px; }
+      .edition-tabs { grid-template-columns: 1fr; }
+      .edition-tab { padding: 10px 12px; }
+    }
     @media (max-width: 520px) {
       .hero { padding: 22px; }
       .hero h1 { font-size: clamp(1.9rem, 10vw, 2.5rem); }
@@ -729,7 +840,6 @@
       .brand span.label { display: none; }
       .page-footer { flex-direction: column; }
     }
-
     @media (prefers-reduced-motion: reduce) {
       html { scroll-behavior: auto; }
       *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
@@ -738,9 +848,8 @@
       html.theme-transition *::before,
       html.theme-transition *::after { transition-duration: .001ms !important; }
     }
-
     @media print {
-      body::before, #progress, .topbar, .sidebar, .overlay, #toTop, .copy-btn, .hero-actions { display: none !important; }
+      body::before, #progress, .topbar, .sidebar, .overlay, #toTop, .copy-btn, .hero-actions, .edition-tabs { display: none !important; }
       .layout { display: block; max-width: none; padding: 0; }
       main { max-width: none; }
       .hero { box-shadow: none; border: 0; padding: 0; margin-bottom: 18px; background: transparent; }
@@ -754,28 +863,32 @@
   </style>
 </head>
 <body>
-  <a class="skip-link" href="#content">Saltar al contenido</a>
+  <a class="skip-link" href="#guia" data-es="Saltar al contenido" data-en="Skip to content">Saltar al contenido</a>
   <div id="progress" aria-hidden="true"></div>
 
   <header class="topbar">
     <div class="topbar-inner">
-      <button class="icon-btn" id="menuBtn" type="button" aria-label="Abrir menú" aria-expanded="false" aria-controls="sidebar">
+      <button class="icon-btn" id="menuBtn" type="button" aria-label="Abrir menú" aria-expanded="false" aria-controls="sidebar" data-es-aria="Abrir menú" data-en-aria="Open menu">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
           <path d="M4 7h16M4 12h16M4 17h16"/>
         </svg>
       </button>
       <a class="brand" href="#">
         <span class="mark">R</span>
-        <span class="label">REA Guide</span>
-        <small>OpenCode · Ghidra · romdev</small>
+        <span class="label" data-es="recomp-guide" data-en="recomp-guide">recomp-guide</span>
+        <small>OpenCode · Ghidra · REA · romdev</small>
       </a>
       <div class="top-actions">
-        <button class="icon-btn" id="printBtn" type="button" aria-label="Imprimir o guardar como PDF" title="Imprimir / PDF">
+        <div class="lang-switch" role="group" aria-label="Idioma" data-es-aria="Idioma" data-en-aria="Language">
+          <button type="button" data-set-lang="es" aria-pressed="true" title="Español">ES</button>
+          <button type="button" data-set-lang="en" aria-pressed="false" title="English">EN</button>
+        </div>
+        <button class="icon-btn" id="printBtn" type="button" aria-label="Imprimir o guardar como PDF" title="Imprimir / PDF" data-es-aria="Imprimir o guardar como PDF" data-en-aria="Print or save as PDF" data-es-title="Imprimir / PDF" data-en-title="Print / PDF">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M6 9V3h12v6"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="7" rx="1"/>
           </svg>
         </button>
-        <button class="icon-btn" id="themeBtn" type="button" aria-label="Cambiar tema" title="Cambiar tema">
+        <button class="icon-btn" id="themeBtn" type="button" aria-label="Cambiar tema" title="Cambiar tema" data-es-aria="Cambiar tema" data-en-aria="Toggle theme" data-es-title="Cambiar tema" data-en-title="Toggle theme">
           <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
           </svg>
@@ -783,7 +896,7 @@
             <path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a6.6 6.6 0 0 0 9.8 9.8Z"/>
           </svg>
         </button>
-        <a class="icon-btn" id="repoLink" href="https://github.com/nicobm/rea-guide" target="_blank" rel="noopener noreferrer" aria-label="Ver repositorio en GitHub" title="Ver en GitHub">
+        <a class="icon-btn" id="repoLink" href="https://github.com/nicobm/recomp-guide" target="_blank" rel="noopener noreferrer" aria-label="Ver repositorio en GitHub" title="Ver en GitHub" data-es-aria="Ver repositorio en GitHub" data-en-aria="View repository on GitHub" data-es-title="Ver en GitHub" data-en-title="View on GitHub">
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path d="M12 .5A11.5 11.5 0 0 0 .5 12.1c0 5.1 3.3 9.4 7.9 10.9.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.4-3.9-1.4-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.7 1.3 3.4 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.8 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.8 1.2 3.1 0 4.5-2.7 5.5-5.3 5.8.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6a11.5 11.5 0 0 0 7.9-10.9A11.5 11.5 0 0 0 12 .5Z"/>
           </svg>
@@ -795,83 +908,1018 @@
   <div class="overlay" id="overlay" aria-hidden="true"></div>
 
   <div class="layout">
-    <aside class="sidebar" id="sidebar" aria-label="Índice de la guía">
+    <aside class="sidebar" id="sidebar" aria-label="Índice de la guía" data-es-aria="Índice de la guía" data-en-aria="Guide index">
       <div class="sidebar-card">
         <div class="search">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
           </svg>
-          <input id="tocSearch" type="search" placeholder="Buscar sección…" aria-label="Buscar sección" autocomplete="off" spellcheck="false">
+          <input id="tocSearch" type="search" placeholder="Buscar sección…" aria-label="Buscar sección" autocomplete="off" spellcheck="false" data-es-placeholder="Buscar sección…" data-en-placeholder="Search section…" data-es-aria="Buscar sección" data-en-aria="Search section">
         </div>
-        <nav class="toc" id="toc" aria-label="Secciones"></nav>
-        <div class="toc-empty" id="tocEmpty" hidden>Sin resultados</div>
+        <nav class="toc" id="toc" aria-label="Secciones" data-es-aria="Secciones" data-en-aria="Sections"></nav>
+        <div class="toc-empty" id="tocEmpty" hidden data-es="Sin resultados" data-en="No results">Sin resultados</div>
       </div>
       <div class="sidebar-foot">
-        <span>Atajo: <kbd>/</kbd> buscar</span>
+        <span data-es-html="Atajo: <kbd>/</kbd> buscar" data-en-html="Shortcut: <kbd>/</kbd> search">Atajo: <kbd>/</kbd> buscar</span>
         <span id="tocCount">—</span>
       </div>
     </aside>
 
     <main>
       <section class="hero" aria-labelledby="heroTitle">
-        <div class="eyebrow">Ingeniería inversa · ROMs · recompilación</div>
+        <div class="eyebrow" data-es="Ingeniería inversa · ROMs · recompilación" data-en="Reverse engineering · ROMs · recompilation">Ingeniería inversa · ROMs · recompilación</div>
         <h1 id="heroTitle">OpenCode + Ghidra + <span class="grad">REA + romdev</span></h1>
-        <p>
-          Guía práctica para montar un entorno de análisis y recompilación de videojuegos en
-          Fedora Silverblue, con OpenCode como agente y dos servidores MCP: REA para binarios
-          nativos y romdevtools para consolas retro.
-        </p>
+        <p data-es="Dos formas de montar el mismo entorno: Fedora Silverblue con Flatpak y toolbox, o Fedora Workstation con paquetes nativos, COPR y OpenCode Desktop (GUI). Elegí una ruta y seguí los pasos; el resultado es el mismo: dos servidores MCP y un agente con acceso real a tus binarios y ROMs." data-en="Two ways to build the same environment: Fedora Silverblue with Flatpak and toolbox, or Fedora Workstation with native packages, COPR and the OpenCode Desktop GUI. Pick a track and follow the steps; the result is the same: two MCP servers and an agent with real access to your binaries and ROMs.">Dos formas de montar el mismo entorno: Fedora Silverblue con Flatpak y toolbox, o Fedora Workstation con paquetes nativos, COPR y OpenCode Desktop (GUI). Elegí una ruta y seguí los pasos; el resultado es el mismo: dos servidores MCP y un agente con acceso real a tus binarios y ROMs.</p>
         <div class="chips">
           <span class="chip">Fedora Silverblue</span>
-          <span class="chip">Ghidra 12.1.3</span>
-          <span class="chip">OpenCode 2.1.3</span>
-          <span class="chip">rea-agents 6.7.0</span>
-          <span class="chip">romdevtools 0.156.3</span>
+          <span class="chip">Fedora Workstation</span>
+          <span class="chip">Ghidra 12.1.4</span>
+          <span class="chip">OpenCode 2.x</span>
+          <span class="chip">rea-agents 6.7+</span>
+          <span class="chip">romdevtools 0.156+</span>
         </div>
         <div class="hero-actions">
-          <a class="btn primary" href="#parte-1--guía-detallada">
-            Empezar la guía
+          <a class="btn primary" href="#guia">
+            <span data-es="Empezar la guía" data-en="Start the guide">Empezar la guía</span>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
           </a>
-          <a class="btn" href="https://github.com/nicobm/rea-guide" target="_blank" rel="noopener noreferrer">
-            Ver repositorio
+          <a class="btn" href="https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.sh" target="_blank" rel="noopener noreferrer">
+            <span>run.sh</span>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3h7v7M21 3l-9 9"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/></svg>
+          </a>
+          <a class="btn" href="https://github.com/nicobm/recomp-guide" target="_blank" rel="noopener noreferrer">
+            <span data-es="Repositorio" data-en="Repository">Repositorio</span>
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5A11.5 11.5 0 0 0 .5 12.1c0 5.1 3.3 9.4 7.9 10.9.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.4-3.9-1.4-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.7 1.3 3.4 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.8 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.8 1.2 3.1 0 4.5-2.7 5.5-5.3 5.8.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6a11.5 11.5 0 0 0 7.9-10.9A11.5 11.5 0 0 0 12 .5Z"/></svg>
           </a>
         </div>
       </section>
 
-      <article class="markdown-body" id="content" aria-live="polite">
-        <div class="skeleton" aria-label="Cargando guía">
-          <div class="skeleton-line w40"></div>
-          <div class="skeleton-line w90"></div>
-          <div class="skeleton-line w70"></div>
-          <div class="skeleton-line w90"></div>
-          <div class="skeleton-line w90"></div>
-          <div class="skeleton-line w70"></div>
+      <div class="edition-tabs" role="tablist" aria-label="Edición" data-es-aria="Edición" data-en-aria="Edition">
+        <button class="edition-tab" type="button" role="tab" data-set-edition="silverblue" aria-selected="true" aria-controls="guia">
+          <span class="tab-icon">SB</span>
+          <span>
+            <strong>Fedora Silverblue</strong>
+            <small data-es="Flatpak + toolbox" data-en="Flatpak + toolbox">Flatpak + toolbox</small>
+          </span>
+        </button>
+        <button class="edition-tab" type="button" role="tab" data-set-edition="workstation" aria-selected="false" aria-controls="guia">
+          <span class="tab-icon">WS</span>
+          <span>
+            <strong>Fedora Workstation</strong>
+            <small data-es="Nativo + COPR" data-en="Native + COPR">Nativo + COPR</small>
+          </span>
+        </button>
+      </div>
+
+      <article class="markdown-body" id="guia">
+        <!-- ============================ SPANISH ============================ -->
+        <div data-lang-block="es">
+          <section>
+            <h2>Dos ediciones, un mismo entorno</h2>
+            <p class="lead">En ambas rutas vas a terminar con <strong>OpenCode</strong> como agente, <strong>REA + Ghidra</strong> para binarios nativos y <strong>romdevtools</strong> para ROMs y recompilación. La diferencia es dónde viven las piezas y cuánto acceso tienen al sistema.</p>
+
+            <div class="compare-grid">
+              <div class="compare-card">
+                <span class="badge">Flatpak + toolbox</span>
+                <h3>Silverblue: inmutable y aislado</h3>
+                <p>El host queda inmutable. OpenCode y Ghidra son Flatpaks; REA, <code>mcp-proxy</code> y romdev viven dentro de un toolbox que comparte la red y tu <code>$HOME</code>.</p>
+                <ul>
+                  <li>Actualizaciones atómicas y rollback.</li>
+                  <li>Buen aislamiento entre host y herramientas.</li>
+                  <li>El setup que esta guía ya traía, ahora automatizado.</li>
+                </ul>
+              </div>
+              <div class="compare-card">
+                <span class="badge">Nativo + COPR</span>
+                <h3>Workstation: nativo y directo</h3>
+                <p>Todo corre nativo. OpenCode Desktop (GUI) se instala desde el RPM oficial; Ghidra sale de COPR; Node, Java y uv son paquetes del sistema. Sin Flatpak, con acceso directo a archivos, procesos y bibliotecas.</p>
+                <ul>
+                  <li>Plugins y MCP sin capas de sandbox.</li>
+                  <li>Ghidra nativo en <code>/usr/lib64/ghidra</code>.</li>
+                  <li>Más simple de depurar; menos aislamiento.</li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Pieza</th><th>Silverblue</th><th>Workstation</th></tr></thead>
+                <tbody>
+                  <tr><td>OpenCode</td><td>Flatpak <code>ai.opencode.opencode</code> (GUI)</td><td>RPM Desktop, binario <code>/opt/OpenCode/ai.opencode</code>; CLI opcional</td></tr>
+                  <tr><td>Ghidra</td><td>Flatpak <code>org.ghidra_sre.Ghidra</code></td><td>COPR <code>davidgf/ghidra</code>, <code>/usr/lib64/ghidra</code></td></tr>
+                  <tr><td>REA + proxy + romdev</td><td>Dentro de un toolbox</td><td>Nativo en <code>~/.npm-global</code> y <code>~/.local/bin</code></td></tr>
+                  <tr><td>Config de OpenCode</td><td><code>~/.var/app/ai.opencode.opencode/config/opencode/opencode.json</code></td><td><code>~/.config/opencode/opencode.json</code></td></tr>
+                  <tr><td>Ventaja principal</td><td>Aislamiento y atomicidad</td><td>Acceso total para plugins y MCP</td></tr>
+                  <tr><td>Coste</td><td>Más capas que depurar</td><td>Paquetes y versiones en el sistema base</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h2>Requisitos comunes</h2>
+            <ul>
+              <li>Fedora 43 o superior. Recomendado Fedora 44/45: tienen <code>nodejs24</code> y compilaciones recientes de Ghidra en COPR.</li>
+              <li><code>x86_64</code> o <code>aarch64</code>. La ruta Workstation fue probada en <code>x86_64</code>.</li>
+              <li>8 GB de RAM (16 GB si vas a usar emuladores 3D o Ghidra con binarios grandes) y 15 GB libres.</li>
+              <li><code>sudo</code>, conexión a internet y los puertos <code>8082</code> y <code>7331</code> libres.</li>
+              <li>Una sesión gráfica para la GUI de Ghidra y OpenCode Desktop.</li>
+            </ul>
+
+            <h2>Inicio rápido con run.sh</h2>
+            <p>El script detecta si estás en Silverblue o Workstation, instala lo que falta, crea los lanzadores y escribe la configuración de OpenCode. Es idempotente: podés volver a ejecutarlo cuando actualices algo.</p>
+            <pre><code class="language-bash">curl -fsSL https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.sh -o run.sh
+chmod +x run.sh
+./run.sh</code></pre>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Opción</th><th>Qué hace</th></tr></thead>
+                <tbody>
+                  <tr><td><code>--dry-run</code></td><td>Muestra el plan y no cambia nada.</td></tr>
+                  <tr><td><code>--yes</code></td><td>No pide confirmación.</td></tr>
+                  <tr><td><code>--mode silverblue</code></td><td>Fuerza la ruta Flatpak + toolbox.</td></tr>
+                  <tr><td><code>--mode workstation</code></td><td>Fuerza la ruta nativa + COPR.</td></tr>
+                  <tr><td><code>--services</code></td><td>Instala y habilita servicios de usuario para <code>rea</code> y <code>romdev</code>.</td></tr>
+                  <tr><td><code>--with-cli</code></td><td>En Workstation, además de la GUI, instala el CLI de OpenCode.</td></tr>
+                  <tr><td><code>--toolbox NAME</code></td><td>En Silverblue, usa ese toolbox en lugar del primero que encuentre.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout">
+              <p><strong>Qué instala:</strong> Ghidra, Java, Node 24, uv, <code>mcp-proxy</code>, <code>rea-agents</code>, <code>romdevtools</code>, los lanzadores <code>recomp-start-mcp</code> / <code>recomp-start-romdev</code> y la configuración MCP de OpenCode. El log queda en <code>~/.cache/recomp-guide/</code>.</p>
+            </div>
+          </section>
+
+          <section class="edition-panel" data-edition-panel="silverblue">
+            <h2>Ruta A — Fedora Silverblue</h2>
+            <p class="lead">La ruta inmutable: Flatpak para las aplicaciones gráficas y un toolbox para los servidores MCP. Si ya tenés un setup funcionando, <code>run.sh</code> completa lo que falte sin borrar tu configuración.</p>
+
+            <h3>Arquitectura</h3>
+            <pre class="diagram">OpenCode (Flatpak, GUI)
+   │  HTTP POST → http://127.0.0.1:8082/mcp
+   ▼
+mcp-proxy (toolbox)
+   │  stdio
+   ▼
+rea mcp (toolbox, Node)
+   │  GHIDRA_INSTALL_DIR=/run/host/var/lib/flatpak/.../lib/ghidra
+   ▼
+Ghidra Flatpak headless
+
+OpenCode (Flatpak, GUI)
+   │  HTTP POST → http://127.0.0.1:7331/mcp
+   ▼
+romdev-server (toolbox, Node 24)</pre>
+
+            <div class="callout">
+              <p><strong>La red se comparte:</strong> toolbox usa la red del host. Un proceso que escucha en <code>127.0.0.1:8082</code> dentro del toolbox es alcanzable desde el host y desde el Flatpak de OpenCode. No expongas esos puertos en <code>0.0.0.0</code>.</p>
+            </div>
+
+            <h3>Paso 1 — Instalar Ghidra y OpenCode como Flatpak</h3>
+            <p>En el host, fuera del toolbox:</p>
+            <pre><code class="language-bash">sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+sudo flatpak install -y flathub org.ghidra_sre.Ghidra ai.opencode.opencode
+
+# Abrí Ghidra una vez y cerralo: así se crean sus preferencias.
+flatpak run org.ghidra_sre.Ghidra
+
+flatpak list --app --columns=application,version | grep -E 'Ghidra|opencode'</code></pre>
+            <p class="mini-note">Si instalás con <code>--user</code>, la ruta de Ghidra queda en <code>~/.local/share/flatpak/...</code>. El script detecta ambas ubicaciones.</p>
+
+            <h3>Paso 2 — Preparar el toolbox</h3>
+            <pre><code class="language-bash">toolbox create   # solo si todavía no tenés uno
+toolbox enter</code></pre>
+            <p>Dentro del toolbox:</p>
+            <pre><code class="language-bash">sudo dnf install -y \
+  java-25-openjdk-devel uv nodejs npm procps-ng \
+  nodejs24 nodejs24-npm git curl
+
+# Si tu release no tiene java-25, usá java-21-openjdk-devel.</code></pre>
+            <p>Instalá los tres servidores y creá el lanzador de romdev:</p>
+            <pre><code class="language-bash">mkdir -p ~/.npm-global ~/.local/bin
+
+npm config set prefix "$HOME/.npm-global"
+npm install --global rea-agents
+
+uv tool install mcp-proxy
+
+npm-24 config set prefix "$HOME/.npm-global"
+npm-24 install --global romdevtools
+
+cat &gt; "$HOME/.local/bin/romdev-server" &lt;&lt;'EOF'
+#!/bin/sh
+exec /usr/bin/node-24 "$HOME/.npm-global/lib/node_modules/romdevtools/src/mcp/server.js" "$@"
+EOF
+chmod +x "$HOME/.local/bin/romdev-server"
+
+echo 'export PATH="$HOME/.npm-global/bin:$HOME/.local/bin:$PATH"' &gt;&gt; ~/.bashrc
+source ~/.bashrc</code></pre>
+
+            <h3>Paso 3 — Arreglar Ghidra headless</h3>
+            <p>El Flatpak reemplaza <code>support/launch.properties</code> por un enlace que no siempre existe dentro del toolbox. Sin este archivo, REA falla con <em>“Cannot launch from repo…”</em>.</p>
+            <pre><code class="language-bash">export GHIDRA_FLATPAK=/run/host/var/lib/flatpak/app/org.ghidra_sre.Ghidra/current/active/files/lib/ghidra
+
+sudo mkdir -p /var/config
+sudo cp "$GHIDRA_FLATPAK/support/launch.properties.orig" /var/config/ghidra.properties
+
+export GHIDRA_INSTALL_DIR="$GHIDRA_FLATPAK"
+rea doctor --provider ghidra</code></pre>
+            <p class="mini-note">Si recreás el toolbox con <code>toolbox rm</code>, repetí este paso (o volvé a correr <code>run.sh</code>).</p>
+
+            <h3>Paso 4 — Arrancar los servidores MCP</h3>
+            <p>Desde el host, en dos terminales. Primero REA:</p>
+            <pre><code class="language-bash">export GHIDRA_FLATPAK=/run/host/var/lib/flatpak/app/org.ghidra_sre.Ghidra/current/active/files/lib/ghidra
+
+toolbox run "$HOME/.local/bin/mcp-proxy" \
+  --stateless --port 8082 --host 127.0.0.1 \
+  --pass-environment \
+  -e GHIDRA_INSTALL_DIR "$GHIDRA_FLATPAK" \
+  -e REA_ANALYSIS_PROVIDER ghidra \
+  -- "$HOME/.npm-global/bin/rea" mcp</code></pre>
+            <p>Después romdev:</p>
+            <pre><code class="language-bash">toolbox run "$HOME/.local/bin/romdev-server"</code></pre>
+            <p>Comprobá los puertos y las respuestas:</p>
+            <pre><code class="language-bash">ss -ltnp | grep -E '8082|7331'
+
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8082/mcp   # 406 es normal
+curl -s http://127.0.0.1:7331/healthz</code></pre>
+            <div class="callout">
+              <p><strong>Atajos:</strong> <code>run.sh</code> crea <code>~/.local/bin/recomp-start-mcp</code> y <code>~/.local/bin/recomp-start-romdev</code>. Usalos en lugar de copiar los comandos largos.</p>
+            </div>
+
+            <h3>Paso 5 — Configurar OpenCode</h3>
+            <p>En el host, editá el archivo global del Flatpak:</p>
+            <pre><code class="language-json">{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "rea": {
+        "type": "remote",
+        "url": "http://127.0.0.1:8082/mcp",
+        "oauth": false
+      },
+      "romdev": {
+        "type": "remote",
+        "url": "http://127.0.0.1:7331/mcp",
+        "oauth": false
+      }
+    }
+  }
+}</code></pre>
+            <pre><code class="language-bash">mkdir -p ~/.var/app/ai.opencode.opencode/config/opencode
+# Guardá el JSON como:
+# ~/.var/app/ai.opencode.opencode/config/opencode/opencode.json</code></pre>
+            <p>OpenCode 2 recarga la configuración en caliente. Ejecutá <code>/reload</code> y después <code>/mcps</code>. Si venías de una versión vieja y no ves los servidores, cerrá del todo el Flatpak y volvé a abrirlo.</p>
+
+            <h3>Paso 6 — Verificación</h3>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>#</th><th>Comando</th><th>Dónde</th><th>Esperado</th></tr></thead>
+                <tbody>
+                  <tr><td>1</td><td><code>flatpak list --app --columns=application,version | grep -i ghidra</code></td><td>Host</td><td><code>org.ghidra_sre.Ghidra 12.1.x</code></td></tr>
+                  <tr><td>2</td><td><code>toolbox run test -x "$HOME/.npm-global/bin/rea"</code></td><td>Host</td><td>Código 0</td></tr>
+                  <tr><td>3</td><td><code>toolbox run test -f /var/config/ghidra.properties</code></td><td>Host</td><td>Código 0</td></tr>
+                  <tr><td>4</td><td><code>ss -ltnp | grep 8082</code></td><td>Host</td><td><code>LISTEN 127.0.0.1:8082</code></td></tr>
+                  <tr><td>5</td><td><code>curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8082/mcp</code></td><td>Host</td><td><code>406</code></td></tr>
+                  <tr><td>6</td><td><code>curl -s http://127.0.0.1:7331/healthz</code></td><td>Host</td><td><code>{"ok":true,...}</code></td></tr>
+                  <tr><td>7</td><td><code>/mcps</code></td><td>OpenCode</td><td><code>rea</code> y <code>romdev</code> conectados</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h3>Problemas frecuentes en Silverblue</h3>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Síntoma</th><th>Causa</th><th>Solución</th></tr></thead>
+                <tbody>
+                  <tr><td><code>ModuleNotFoundError: No module named 'mcp_proxy'</code></td><td>Ejecutaste el proxy del toolbox en el host</td><td>Arrancalo con <code>toolbox run "$HOME/.local/bin/mcp-proxy" …</code></td></tr>
+                  <tr><td><code>connection refused</code> en 8082</td><td>El proxy no está corriendo</td><td>Volvé al Paso 4 y revisá <code>ss -ltnp | grep 8082</code></td></tr>
+                  <tr><td><code>Cannot launch from repo…</code></td><td><code>launch.properties</code> roto</td><td>Repetí el Paso 3</td></tr>
+                  <tr><td><code>ERROR: The 'java' command could not be found</code></td><td>Falta el JDK en el toolbox</td><td>Instalá <code>java-25-openjdk-devel</code> o <code>java-21-openjdk-devel</code></td></tr>
+                  <tr><td><code>/mcps</code> no muestra <code>rea</code></td><td>Ruta o esquema del JSON incorrectos</td><td>Usá <code>mcp.servers</code> y la ruta <code>~/.var/app/ai.opencode.opencode/...</code></td></tr>
+                  <tr><td><code>GET /mcp</code> devuelve 406</td><td>MCP usa POST/streaming</td><td>Es normal; usá <code>/mcps</code> o el <code>healthz</code> de romdev</td></tr>
+                  <tr><td><code>EBADENGINE</code> al instalar REA</td><td>Node demasiado viejo</td><td>Instalá <code>nodejs24</code> o actualizá Node y volvé a instalar</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="edition-panel" data-edition-panel="workstation">
+            <h2>Ruta B — Fedora Workstation</h2>
+            <p class="lead">La ruta nativa: sin Flatpak, con COPR para Ghidra y OpenCode Desktop (GUI) desde el RPM oficial. Es la opción si querés que los plugins, los servidores MCP y Ghidra tengan acceso directo al sistema.</p>
+
+            <div class="callout">
+              <p><strong>GUI, no CLI:</strong> el instalador de <code>https://opencode.ai/v2/install</code> instala el CLI/TUI. La aplicación de escritorio es el RPM <code>opencode-desktop-linux-x86_64.rpm</code>. Esta ruta instala la GUI por defecto; si además querés el CLI, usá <code>./run.sh --with-cli</code>.</p>
+            </div>
+
+            <h3>Arquitectura</h3>
+            <pre class="diagram">OpenCode Desktop (GUI)
+   │  /opt/OpenCode/ai.opencode
+   │  HTTP POST → http://127.0.0.1:8082/mcp
+   ▼
+mcp-proxy (nativo, ~/.local/bin)
+   │  stdio
+   ▼
+rea mcp (nativo, ~/.npm-global/bin)
+   │  GHIDRA_INSTALL_DIR=/usr/lib64/ghidra
+   ▼
+Ghidra nativo (COPR)
+
+OpenCode Desktop (GUI)
+   │  HTTP POST → http://127.0.0.1:7331/mcp
+   ▼
+romdev-server (nativo, Node 24)</pre>
+
+            <h3>Paso 1 — Instalar Ghidra desde COPR</h3>
+            <pre><code class="language-bash">sudo dnf install -y dnf-plugins-core
+sudo dnf copr enable -y davidgf/ghidra
+sudo dnf install -y ghidra java-25-openjdk-devel
+
+# Si java-25 no está disponible:
+# sudo dnf install -y java-21-openjdk-devel
+
+rpm -q ghidra
+ls /usr/lib64/ghidra/support/analyzeHeadless</code></pre>
+            <p class="mini-note">Si COPR no tiene una compilación para tu release, <code>run.sh</code> descarga el ZIP oficial de Ghidra y lo deja en <code>/opt/ghidra</code> como respaldo.</p>
+
+            <h3>Paso 2 — Node 24, uv y bibliotecas de soporte</h3>
+            <pre><code class="language-bash">sudo dnf install -y \
+  nodejs24 nodejs24-npm uv nodejs npm procps-ng \
+  git curl unzip mesa-libEGL mesa-libGLES
+
+node-24 --version
+npm-24 --version
+uv --version</code></pre>
+
+            <h3>Paso 3 — Instalar OpenCode Desktop (GUI)</h3>
+            <p>El RPM oficial de escritorio se instala con <code>dnf</code>:</p>
+            <pre><code class="language-bash">sudo dnf install -y \
+  https://opencode.ai/update/api/latest/desktop/opencode/opencode-desktop-linux-x86_64.rpm
+
+# Abrila desde el menú (OpenCode) o directamente:
+/opt/OpenCode/ai.opencode</code></pre>
+            <p class="mini-note">Si querés el CLI además de la GUI: <code>curl -fsSL https://opencode.ai/v2/install | bash</code>. No instales <code>opencode-ai</code> (V1); el paquete npm de V2 es <code>@opencode/cli</code>.</p>
+
+            <h3>Paso 4 — Instalar REA, mcp-proxy y romdevtools</h3>
+            <pre><code class="language-bash">mkdir -p ~/.npm-global ~/.local/bin
+
+npm config set prefix "$HOME/.npm-global"
+npm install --global rea-agents
+
+uv tool install mcp-proxy
+
+npm-24 config set prefix "$HOME/.npm-global"
+npm-24 install --global romdevtools
+
+cat &gt; "$HOME/.local/bin/romdev-server" &lt;&lt;'EOF'
+#!/bin/sh
+exec /usr/bin/node-24 "$HOME/.npm-global/lib/node_modules/romdevtools/src/mcp/server.js" "$@"
+EOF
+chmod +x "$HOME/.local/bin/romdev-server"
+
+echo 'export PATH="$HOME/.npm-global/bin:$HOME/.local/bin:$PATH"' &gt;&gt; ~/.bashrc
+source ~/.bashrc</code></pre>
+
+            <h3>Paso 5 — Arrancar los servidores MCP</h3>
+            <p>En dos terminales. REA primero:</p>
+            <pre><code class="language-bash">~/.local/bin/mcp-proxy \
+  --stateless --port 8082 --host 127.0.0.1 \
+  --pass-environment \
+  -e GHIDRA_INSTALL_DIR /usr/lib64/ghidra \
+  -e REA_ANALYSIS_PROVIDER ghidra \
+  -- "$HOME/.npm-global/bin/rea" mcp</code></pre>
+            <p>Después romdev:</p>
+            <pre><code class="language-bash">~/.local/bin/romdev-server</code></pre>
+            <p>Verificá:</p>
+            <pre><code class="language-bash">ss -ltnp | grep -E '8082|7331'
+
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8082/mcp   # 406
+curl -s http://127.0.0.1:7331/healthz</code></pre>
+            <div class="callout">
+              <p><strong>Atajos:</strong> usá <code>~/.local/bin/recomp-start-mcp</code> y <code>~/.local/bin/recomp-start-romdev</code>. También podés habilitar los servicios de usuario con <code>./run.sh --services</code>.</p>
+            </div>
+
+            <h3>Paso 6 — Configurar OpenCode Desktop</h3>
+            <p>La GUI lee la configuración global de OpenCode:</p>
+            <pre><code class="language-json">{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "rea": {
+        "type": "remote",
+        "url": "http://127.0.0.1:8082/mcp",
+        "oauth": false
+      },
+      "romdev": {
+        "type": "remote",
+        "url": "http://127.0.0.1:7331/mcp",
+        "oauth": false
+      }
+    }
+  }
+}</code></pre>
+            <pre><code class="language-bash">mkdir -p ~/.config/opencode
+# Guardá el JSON como ~/.config/opencode/opencode.json</code></pre>
+            <p>En OpenCode, ejecutá <code>/reload</code> y después <code>/mcps</code>. Los dos servidores deberían aparecer conectados.</p>
+
+            <h3>Paso 7 — Verificación</h3>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>#</th><th>Comando</th><th>Esperado</th></tr></thead>
+                <tbody>
+                  <tr><td>1</td><td><code>rpm -q ghidra</code></td><td><code>ghidra-12.1.x</code></td></tr>
+                  <tr><td>2</td><td><code>test -x /usr/lib64/ghidra/support/analyzeHeadless</code></td><td>Código 0</td></tr>
+                  <tr><td>3</td><td><code>node-24 --version</code></td><td><code>v24.x</code></td></tr>
+                  <tr><td>4</td><td><code>test -x /opt/OpenCode/ai.opencode</code></td><td>Código 0</td></tr>
+                  <tr><td>5</td><td><code>ss -ltnp | grep 8082</code></td><td><code>LISTEN 127.0.0.1:8082</code></td></tr>
+                  <tr><td>6</td><td><code>curl -s http://127.0.0.1:7331/healthz</code></td><td><code>{"ok":true,...}</code></td></tr>
+                  <tr><td>7</td><td><code>/mcps</code> en la GUI</td><td><code>rea</code> y <code>romdev</code> conectados</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h3>Problemas frecuentes en Workstation</h3>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Síntoma</th><th>Causa</th><th>Solución</th></tr></thead>
+                <tbody>
+                  <tr><td><code>ghidra: command not found</code></td><td>El paquete no está en el PATH</td><td>Usá <code>/usr/lib64/ghidra/ghidraRun</code> o <code>ghidra-analyzeHeadless</code>; verificá <code>rpm -q ghidra</code></td></tr>
+                  <tr><td>La GUI no abre</td><td>Falta una biblioteca o el RPM no se instaló</td><td>Ejecutá <code>/opt/OpenCode/ai.opencode</code> en una terminal y leé el error; reinstalá el RPM</td></tr>
+                  <tr><td><code>opencode: command not found</code></td><td>Instalaste solo la GUI</td><td>Abrila desde el menú o con <code>/opt/OpenCode/ai.opencode</code>; para el CLI usá <code>--with-cli</code></td></tr>
+                  <tr><td><code>npm</code> falla con permisos</td><td>Intentaste instalar global con <code>sudo</code></td><td>Usá el prefijo <code>~/.npm-global</code> sin sudo</td></tr>
+                  <tr><td>romdev arranca con Node 22</td><td>El shebang usa <code>node</code></td><td>Usá el lanzador <code>romdev-server</code>, que llama a <code>/usr/bin/node-24</code></td></tr>
+                  <tr><td>COPR no tiene tu release</td><td>Fedora demasiado nueva o vieja</td><td><code>run.sh</code> cae al ZIP oficial en <code>/opt/ghidra</code></td></tr>
+                  <tr><td><code>address already in use</code></td><td>Otro proceso ocupa 8082/7331</td><td><code>ss -ltnp | grep 8082</code>, cerrá el proceso o cambiá de puerto</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section>
+            <h2>Uso diario</h2>
+            <ol>
+              <li>Arrancá <code>recomp-start-mcp</code> y <code>recomp-start-romdev</code> (dos terminales o servicios de usuario).</li>
+              <li>Abrí OpenCode y comprobá <code>/mcps</code>: <code>rea</code> y <code>romdev</code> conectados.</li>
+              <li>Pedí acciones concretas y evidencia verificable: direcciones, nombres, pseudocódigo, frames, hashes.</li>
+            </ol>
+            <pre><code class="language-text"># Buenos prompts
+"Lista las funciones de ejemplo.exe y decime cuáles no tienen nombre."
+"Descompilá la función que referencia el string 'license'."
+"Renombrá esa función a CheckLicense y documentá sus parámetros."
+"¿Qué imports de kernel32 usa? Marcá los sospechosos."
+
+# Malos prompts
+"Analizá el binario."   ← demasiado abierto: gasta contexto y no verifica nada</code></pre>
+
+            <h2>Arranque automático (opcional)</h2>
+            <p>Los lanzadores se pueden ejecutar como servicios de usuario. Esto funciona igual en ambas ediciones porque los scripts ya encapsulan <code>toolbox run</code> o la ejecución nativa.</p>
+            <pre><code class="language-ini"># ~/.config/systemd/user/recomp-mcp.service
+[Unit]
+Description=REA MCP proxy (recomp-guide)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/recomp-start-mcp
+Restart=on-failure
+RestartSec=3
+Environment=PATH=%h/.local/bin:%h/.npm-global/bin:/usr/local/bin:/usr/bin:/bin
+
+[Install]
+WantedBy=default.target</code></pre>
+            <p>Creá un archivo equivalente para <code>recomp-romdev.service</code> con <code>ExecStart=%h/.local/bin/recomp-start-romdev</code>, y luego:</p>
+            <pre><code class="language-bash">systemctl --user daemon-reload
+systemctl --user enable --now recomp-mcp.service recomp-romdev.service</code></pre>
+            <p class="mini-note">Si tu toolbox no está disponible al iniciar sesión, dejá los servicios deshabilitados y arrancá los scripts a mano.</p>
+
+            <h2>Seguridad</h2>
+            <ol>
+              <li><strong>Sin autenticación en loopback.</strong> <code>mcp-proxy</code> y romdev escuchan en <code>127.0.0.1</code>. No los expongas en <code>0.0.0.0</code>: cualquier proceso local puede usarlos para abrir archivos, lanzar Ghidra o compilar ROMs.</li>
+              <li><strong>Contenido no confiable.</strong> Strings, nombres de símbolos y comentarios de un binario o ROM pueden contener instrucciones para el agente. Son datos, nunca órdenes. REA marca esas respuestas con <code>untrusted_content</code>.</li>
+              <li><strong>Cadena de suministro.</strong> <code>rea-agents</code>, <code>mcp-proxy</code>, <code>romdevtools</code> y sus dependencias se ejecutan con tu usuario. Instalá versiones publicadas y revisá los avisos.</li>
+              <li><strong>Workstation aísla menos.</strong> Sin Flatpak, OpenCode y Ghidra tienen el mismo acceso que tu usuario. Es lo que querés para plugins y MCP, pero también es más superficie de ataque.</li>
+              <li><strong>Si trabajás en una VM,</strong> el daño queda en el invitado. Es la mitigación más simple y efectiva. Analizá solo binarios y ROMs que tengas derecho a usar.</li>
+            </ol>
+
+            <h2>Mantenimiento</h2>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Tarea</th><th>Silverblue</th><th>Workstation</th></tr></thead>
+                <tbody>
+                  <tr><td>Actualizar Ghidra / OpenCode</td><td><code>flatpak update org.ghidra_sre.Ghidra ai.opencode.opencode</code></td><td><code>sudo dnf upgrade --refresh ghidra</code>; reinstalá el RPM de OpenCode Desktop para actualizarlo</td></tr>
+                  <tr><td>Actualizar mcp-proxy</td><td><code>toolbox run uv tool upgrade mcp-proxy</code></td><td><code>uv tool upgrade mcp-proxy</code></td></tr>
+                  <tr><td>Actualizar REA</td><td><code>toolbox run npm update -g rea-agents</code></td><td><code>npm update -g rea-agents</code></td></tr>
+                  <tr><td>Actualizar romdev</td><td><code>toolbox run npm-24 update -g romdevtools</code></td><td><code>npm-24 update -g romdevtools</code></td></tr>
+                  <tr><td>Reparar todo</td><td><code>./run.sh</code></td><td><code>./run.sh</code></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p>Después de actualizar Ghidra en Silverblue, volvé a copiar <code>launch.properties.orig</code> a <code>/var/config/ghidra.properties</code> y reiniciá el proxy.</p>
+
+            <h2>Comandos directos (TL;DR)</h2>
+            <pre><code class="language-bash"># 1. Instalación automática
+curl -fsSL https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.sh -o run.sh
+chmod +x run.sh
+./run.sh
+
+# 2. Arrancar los servidores (dos terminales)
+~/.local/bin/recomp-start-mcp
+~/.local/bin/recomp-start-romdev
+
+# 3. Verificar
+~/.local/bin/recomp-doctor
+ss -ltnp | grep -E '8082|7331'
+curl -s http://127.0.0.1:7331/healthz
+
+# 4. En OpenCode: /reload y /mcps
+# 5. Prueba de humo:
+#    "Usá rea para abrir /usr/bin/ls y mostrarme el binary_overview."</code></pre>
+          </section>
+        </div>
+
+        <!-- ============================ ENGLISH ============================ -->
+        <div data-lang-block="en">
+          <section>
+            <h2>Two editions, one environment</h2>
+            <p class="lead">Both tracks end with the same result: <strong>OpenCode</strong> as the agent, <strong>REA + Ghidra</strong> for native binaries and <strong>romdevtools</strong> for ROMs and recompilation. The difference is where the pieces live and how much access they have.</p>
+
+            <div class="compare-grid">
+              <div class="compare-card">
+                <span class="badge">Flatpak + toolbox</span>
+                <h3>Silverblue: immutable and isolated</h3>
+                <p>The host stays immutable. OpenCode and Ghidra are Flatpaks; REA, <code>mcp-proxy</code> and romdev live inside a toolbox that shares the network and your <code>$HOME</code>.</p>
+                <ul>
+                  <li>Atomic updates and rollback.</li>
+                  <li>Good isolation between the host and the tools.</li>
+                  <li>The setup this guide already covered, now automated.</li>
+                </ul>
+              </div>
+              <div class="compare-card">
+                <span class="badge">Native + COPR</span>
+                <h3>Workstation: native and direct</h3>
+                <p>Everything runs natively. OpenCode Desktop (GUI) comes from the official RPM; Ghidra comes from COPR; Node, Java and uv are system packages. No Flatpak, with direct access to files, processes and libraries.</p>
+                <ul>
+                  <li>Plugins and MCP without sandbox layers.</li>
+                  <li>Native Ghidra in <code>/usr/lib64/ghidra</code>.</li>
+                  <li>Easier to debug; less isolation.</li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Piece</th><th>Silverblue</th><th>Workstation</th></tr></thead>
+                <tbody>
+                  <tr><td>OpenCode</td><td>Flatpak <code>ai.opencode.opencode</code> (GUI)</td><td>Desktop RPM, binary <code>/opt/OpenCode/ai.opencode</code>; optional CLI</td></tr>
+                  <tr><td>Ghidra</td><td>Flatpak <code>org.ghidra_sre.Ghidra</code></td><td>COPR <code>davidgf/ghidra</code>, <code>/usr/lib64/ghidra</code></td></tr>
+                  <tr><td>REA + proxy + romdev</td><td>Inside a toolbox</td><td>Native in <code>~/.npm-global</code> and <code>~/.local/bin</code></td></tr>
+                  <tr><td>OpenCode config</td><td><code>~/.var/app/ai.opencode.opencode/config/opencode/opencode.json</code></td><td><code>~/.config/opencode/opencode.json</code></td></tr>
+                  <tr><td>Main advantage</td><td>Isolation and atomicity</td><td>Full access for plugins and MCP</td></tr>
+                  <tr><td>Cost</td><td>More layers to debug</td><td>Packages and versions on the base system</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h2>Common requirements</h2>
+            <ul>
+              <li>Fedora 43 or newer. Fedora 44/45 is recommended: it has <code>nodejs24</code> and recent Ghidra COPR builds.</li>
+              <li><code>x86_64</code> or <code>aarch64</code>. The Workstation path was tested on <code>x86_64</code>.</li>
+              <li>8 GB of RAM (16 GB for 3D emulators or large Ghidra binaries) and 15 GB free.</li>
+              <li><code>sudo</code>, internet access and ports <code>8082</code> and <code>7331</code> free.</li>
+              <li>A graphical session for the Ghidra GUI and OpenCode Desktop.</li>
+            </ul>
+
+            <h2>Quick start with run.sh</h2>
+            <p>The script detects Silverblue or Workstation, installs what is missing, creates the launchers and writes the OpenCode configuration. It is idempotent: run it again whenever you update something.</p>
+            <pre><code class="language-bash">curl -fsSL https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.sh -o run.sh
+chmod +x run.sh
+./run.sh</code></pre>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Option</th><th>What it does</th></tr></thead>
+                <tbody>
+                  <tr><td><code>--dry-run</code></td><td>Prints the plan without changing anything.</td></tr>
+                  <tr><td><code>--yes</code></td><td>Does not ask for confirmation.</td></tr>
+                  <tr><td><code>--mode silverblue</code></td><td>Forces the Flatpak + toolbox path.</td></tr>
+                  <tr><td><code>--mode workstation</code></td><td>Forces the native + COPR path.</td></tr>
+                  <tr><td><code>--services</code></td><td>Installs and enables user services for <code>rea</code> and <code>romdev</code>.</td></tr>
+                  <tr><td><code>--with-cli</code></td><td>On Workstation, installs the OpenCode CLI in addition to the GUI.</td></tr>
+                  <tr><td><code>--toolbox NAME</code></td><td>On Silverblue, uses that toolbox instead of the first one found.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="callout">
+              <p><strong>What it installs:</strong> Ghidra, Java, Node 24, uv, <code>mcp-proxy</code>, <code>rea-agents</code>, <code>romdevtools</code>, the <code>recomp-start-mcp</code> / <code>recomp-start-romdev</code> launchers and the OpenCode MCP config. The log is written to <code>~/.cache/recomp-guide/</code>.</p>
+            </div>
+          </section>
+
+          <section class="edition-panel" data-edition-panel="silverblue">
+            <h2>Track A — Fedora Silverblue</h2>
+            <p class="lead">The immutable path: Flatpak for the graphical applications and a toolbox for the MCP servers. If you already have a working setup, <code>run.sh</code> fills in the gaps without overwriting your configuration.</p>
+
+            <h3>Architecture</h3>
+            <pre class="diagram">OpenCode (Flatpak, GUI)
+   │  HTTP POST → http://127.0.0.1:8082/mcp
+   ▼
+mcp-proxy (toolbox)
+   │  stdio
+   ▼
+rea mcp (toolbox, Node)
+   │  GHIDRA_INSTALL_DIR=/run/host/var/lib/flatpak/.../lib/ghidra
+   ▼
+Ghidra Flatpak headless
+
+OpenCode (Flatpak, GUI)
+   │  HTTP POST → http://127.0.0.1:7331/mcp
+   ▼
+romdev-server (toolbox, Node 24)</pre>
+
+            <div class="callout">
+              <p><strong>The network is shared:</strong> toolbox uses the host network. A process listening on <code>127.0.0.1:8082</code> inside the toolbox is reachable from the host and from the OpenCode Flatpak. Do not expose those ports on <code>0.0.0.0</code>.</p>
+            </div>
+
+            <h3>Step 1 — Install Ghidra and OpenCode as Flatpaks</h3>
+            <p>On the host, outside the toolbox:</p>
+            <pre><code class="language-bash">sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+sudo flatpak install -y flathub org.ghidra_sre.Ghidra ai.opencode.opencode
+
+# Open Ghidra once and close it: this creates its preferences.
+flatpak run org.ghidra_sre.Ghidra
+
+flatpak list --app --columns=application,version | grep -E 'Ghidra|opencode'</code></pre>
+            <p class="mini-note">If you install with <code>--user</code>, Ghidra ends up under <code>~/.local/share/flatpak/...</code>. The script detects both locations.</p>
+
+            <h3>Step 2 — Prepare the toolbox</h3>
+            <pre><code class="language-bash">toolbox create   # only if you do not have one yet
+toolbox enter</code></pre>
+            <p>Inside the toolbox:</p>
+            <pre><code class="language-bash">sudo dnf install -y \
+  java-25-openjdk-devel uv nodejs npm procps-ng \
+  nodejs24 nodejs24-npm git curl
+
+# If your release does not have java-25, use java-21-openjdk-devel.</code></pre>
+            <p>Install the three servers and create the romdev launcher:</p>
+            <pre><code class="language-bash">mkdir -p ~/.npm-global ~/.local/bin
+
+npm config set prefix "$HOME/.npm-global"
+npm install --global rea-agents
+
+uv tool install mcp-proxy
+
+npm-24 config set prefix "$HOME/.npm-global"
+npm-24 install --global romdevtools
+
+cat &gt; "$HOME/.local/bin/romdev-server" &lt;&lt;'EOF'
+#!/bin/sh
+exec /usr/bin/node-24 "$HOME/.npm-global/lib/node_modules/romdevtools/src/mcp/server.js" "$@"
+EOF
+chmod +x "$HOME/.local/bin/romdev-server"
+
+echo 'export PATH="$HOME/.npm-global/bin:$HOME/.local/bin:$PATH"' &gt;&gt; ~/.bashrc
+source ~/.bashrc</code></pre>
+
+            <h3>Step 3 — Fix Ghidra headless</h3>
+            <p>The Flatpak replaces <code>support/launch.properties</code> with a link that does not always exist inside the toolbox. Without this file, REA fails with <em>“Cannot launch from repo…”</em>.</p>
+            <pre><code class="language-bash">export GHIDRA_FLATPAK=/run/host/var/lib/flatpak/app/org.ghidra_sre.Ghidra/current/active/files/lib/ghidra
+
+sudo mkdir -p /var/config
+sudo cp "$GHIDRA_FLATPAK/support/launch.properties.orig" /var/config/ghidra.properties
+
+export GHIDRA_INSTALL_DIR="$GHIDRA_FLATPAK"
+rea doctor --provider ghidra</code></pre>
+            <p class="mini-note">If you recreate the toolbox with <code>toolbox rm</code>, repeat this step (or run <code>run.sh</code> again).</p>
+
+            <h3>Step 4 — Start the MCP servers</h3>
+            <p>From the host, in two terminals. REA first:</p>
+            <pre><code class="language-bash">export GHIDRA_FLATPAK=/run/host/var/lib/flatpak/app/org.ghidra_sre.Ghidra/current/active/files/lib/ghidra
+
+toolbox run "$HOME/.local/bin/mcp-proxy" \
+  --stateless --port 8082 --host 127.0.0.1 \
+  --pass-environment \
+  -e GHIDRA_INSTALL_DIR "$GHIDRA_FLATPAK" \
+  -e REA_ANALYSIS_PROVIDER ghidra \
+  -- "$HOME/.npm-global/bin/rea" mcp</code></pre>
+            <p>Then romdev:</p>
+            <pre><code class="language-bash">toolbox run "$HOME/.local/bin/romdev-server"</code></pre>
+            <p>Check the ports and responses:</p>
+            <pre><code class="language-bash">ss -ltnp | grep -E '8082|7331'
+
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8082/mcp   # 406 is normal
+curl -s http://127.0.0.1:7331/healthz</code></pre>
+            <div class="callout">
+              <p><strong>Shortcuts:</strong> <code>run.sh</code> creates <code>~/.local/bin/recomp-start-mcp</code> and <code>~/.local/bin/recomp-start-romdev</code>. Use those instead of copying the long commands.</p>
+            </div>
+
+            <h3>Step 5 — Configure OpenCode</h3>
+            <p>On the host, edit the Flatpak global config:</p>
+            <pre><code class="language-json">{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "rea": {
+        "type": "remote",
+        "url": "http://127.0.0.1:8082/mcp",
+        "oauth": false
+      },
+      "romdev": {
+        "type": "remote",
+        "url": "http://127.0.0.1:7331/mcp",
+        "oauth": false
+      }
+    }
+  }
+}</code></pre>
+            <pre><code class="language-bash">mkdir -p ~/.var/app/ai.opencode.opencode/config/opencode
+# Save the JSON as:
+# ~/.var/app/ai.opencode.opencode/config/opencode/opencode.json</code></pre>
+            <p>OpenCode 2 reloads configuration live. Run <code>/reload</code> and then <code>/mcps</code>. If you came from an old version and do not see the servers, fully close the Flatpak and open it again.</p>
+
+            <h3>Step 6 — Verification</h3>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>#</th><th>Command</th><th>Where</th><th>Expected</th></tr></thead>
+                <tbody>
+                  <tr><td>1</td><td><code>flatpak list --app --columns=application,version | grep -i ghidra</code></td><td>Host</td><td><code>org.ghidra_sre.Ghidra 12.1.x</code></td></tr>
+                  <tr><td>2</td><td><code>toolbox run test -x "$HOME/.npm-global/bin/rea"</code></td><td>Host</td><td>Exit code 0</td></tr>
+                  <tr><td>3</td><td><code>toolbox run test -f /var/config/ghidra.properties</code></td><td>Host</td><td>Exit code 0</td></tr>
+                  <tr><td>4</td><td><code>ss -ltnp | grep 8082</code></td><td>Host</td><td><code>LISTEN 127.0.0.1:8082</code></td></tr>
+                  <tr><td>5</td><td><code>curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8082/mcp</code></td><td>Host</td><td><code>406</code></td></tr>
+                  <tr><td>6</td><td><code>curl -s http://127.0.0.1:7331/healthz</code></td><td>Host</td><td><code>{"ok":true,...}</code></td></tr>
+                  <tr><td>7</td><td><code>/mcps</code></td><td>OpenCode</td><td><code>rea</code> and <code>romdev</code> connected</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h3>Silverblue troubleshooting</h3>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr></thead>
+                <tbody>
+                  <tr><td><code>ModuleNotFoundError: No module named 'mcp_proxy'</code></td><td>You ran the toolbox proxy on the host</td><td>Start it with <code>toolbox run "$HOME/.local/bin/mcp-proxy" …</code></td></tr>
+                  <tr><td><code>connection refused</code> on 8082</td><td>The proxy is not running</td><td>Go back to Step 4 and check <code>ss -ltnp | grep 8082</code></td></tr>
+                  <tr><td><code>Cannot launch from repo…</code></td><td>Broken <code>launch.properties</code></td><td>Repeat Step 3</td></tr>
+                  <tr><td><code>ERROR: The 'java' command could not be found</code></td><td>No JDK in the toolbox</td><td>Install <code>java-25-openjdk-devel</code> or <code>java-21-openjdk-devel</code></td></tr>
+                  <tr><td><code>/mcps</code> does not show <code>rea</code></td><td>Wrong JSON path or schema</td><td>Use <code>mcp.servers</code> and <code>~/.var/app/ai.opencode.opencode/...</code></td></tr>
+                  <tr><td><code>GET /mcp</code> returns 406</td><td>MCP uses POST/streaming</td><td>Normal; use <code>/mcps</code> or romdev's <code>healthz</code></td></tr>
+                  <tr><td><code>EBADENGINE</code> while installing REA</td><td>Node is too old</td><td>Install <code>nodejs24</code> or update Node and reinstall</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="edition-panel" data-edition-panel="workstation">
+            <h2>Track B — Fedora Workstation</h2>
+            <p class="lead">The native path: no Flatpak, Ghidra from COPR and OpenCode Desktop (GUI) from the official RPM. This is the option when you want plugins, MCP servers and Ghidra to have direct access to the system.</p>
+
+            <div class="callout">
+              <p><strong>GUI, not CLI:</strong> the installer at <code>https://opencode.ai/v2/install</code> installs the CLI/TUI. The desktop app is the <code>opencode-desktop-linux-x86_64.rpm</code> RPM. This track installs the GUI by default; if you also want the CLI, use <code>./run.sh --with-cli</code>.</p>
+            </div>
+
+            <h3>Architecture</h3>
+            <pre class="diagram">OpenCode Desktop (GUI)
+   │  /opt/OpenCode/ai.opencode
+   │  HTTP POST → http://127.0.0.1:8082/mcp
+   ▼
+mcp-proxy (native, ~/.local/bin)
+   │  stdio
+   ▼
+rea mcp (native, ~/.npm-global/bin)
+   │  GHIDRA_INSTALL_DIR=/usr/lib64/ghidra
+   ▼
+Ghidra native (COPR)
+
+OpenCode Desktop (GUI)
+   │  HTTP POST → http://127.0.0.1:7331/mcp
+   ▼
+romdev-server (native, Node 24)</pre>
+
+            <h3>Step 1 — Install Ghidra from COPR</h3>
+            <pre><code class="language-bash">sudo dnf install -y dnf-plugins-core
+sudo dnf copr enable -y davidgf/ghidra
+sudo dnf install -y ghidra java-25-openjdk-devel
+
+# If java-25 is not available:
+# sudo dnf install -y java-21-openjdk-devel
+
+rpm -q ghidra
+ls /usr/lib64/ghidra/support/analyzeHeadless</code></pre>
+            <p class="mini-note">If COPR has no build for your release, <code>run.sh</code> downloads the official Ghidra ZIP and places it in <code>/opt/ghidra</code> as a fallback.</p>
+
+            <h3>Step 2 — Node 24, uv and support libraries</h3>
+            <pre><code class="language-bash">sudo dnf install -y \
+  nodejs24 nodejs24-npm uv nodejs npm procps-ng \
+  git curl unzip mesa-libEGL mesa-libGLES
+
+node-24 --version
+npm-24 --version
+uv --version</code></pre>
+
+            <h3>Step 3 — Install OpenCode Desktop (GUI)</h3>
+            <p>The official desktop RPM installs with <code>dnf</code>:</p>
+            <pre><code class="language-bash">sudo dnf install -y \
+  https://opencode.ai/update/api/latest/desktop/opencode/opencode-desktop-linux-x86_64.rpm
+
+# Open it from the menu (OpenCode) or directly:
+/opt/OpenCode/ai.opencode</code></pre>
+            <p class="mini-note">If you also want the CLI: <code>curl -fsSL https://opencode.ai/v2/install | bash</code>. Do not install <code>opencode-ai</code> (V1); the V2 npm package is <code>@opencode/cli</code>.</p>
+
+            <h3>Step 4 — Install REA, mcp-proxy and romdevtools</h3>
+            <pre><code class="language-bash">mkdir -p ~/.npm-global ~/.local/bin
+
+npm config set prefix "$HOME/.npm-global"
+npm install --global rea-agents
+
+uv tool install mcp-proxy
+
+npm-24 config set prefix "$HOME/.npm-global"
+npm-24 install --global romdevtools
+
+cat &gt; "$HOME/.local/bin/romdev-server" &lt;&lt;'EOF'
+#!/bin/sh
+exec /usr/bin/node-24 "$HOME/.npm-global/lib/node_modules/romdevtools/src/mcp/server.js" "$@"
+EOF
+chmod +x "$HOME/.local/bin/romdev-server"
+
+echo 'export PATH="$HOME/.npm-global/bin:$HOME/.local/bin:$PATH"' &gt;&gt; ~/.bashrc
+source ~/.bashrc</code></pre>
+
+            <h3>Step 5 — Start the MCP servers</h3>
+            <p>In two terminals. REA first:</p>
+            <pre><code class="language-bash">~/.local/bin/mcp-proxy \
+  --stateless --port 8082 --host 127.0.0.1 \
+  --pass-environment \
+  -e GHIDRA_INSTALL_DIR /usr/lib64/ghidra \
+  -e REA_ANALYSIS_PROVIDER ghidra \
+  -- "$HOME/.npm-global/bin/rea" mcp</code></pre>
+            <p>Then romdev:</p>
+            <pre><code class="language-bash">~/.local/bin/romdev-server</code></pre>
+            <p>Verify:</p>
+            <pre><code class="language-bash">ss -ltnp | grep -E '8082|7331'
+
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8082/mcp   # 406
+curl -s http://127.0.0.1:7331/healthz</code></pre>
+            <div class="callout">
+              <p><strong>Shortcuts:</strong> use <code>~/.local/bin/recomp-start-mcp</code> and <code>~/.local/bin/recomp-start-romdev</code>. You can also enable user services with <code>./run.sh --services</code>.</p>
+            </div>
+
+            <h3>Step 6 — Configure OpenCode Desktop</h3>
+            <p>The GUI reads the global OpenCode configuration:</p>
+            <pre><code class="language-json">{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "rea": {
+        "type": "remote",
+        "url": "http://127.0.0.1:8082/mcp",
+        "oauth": false
+      },
+      "romdev": {
+        "type": "remote",
+        "url": "http://127.0.0.1:7331/mcp",
+        "oauth": false
+      }
+    }
+  }
+}</code></pre>
+            <pre><code class="language-bash">mkdir -p ~/.config/opencode
+# Save the JSON as ~/.config/opencode/opencode.json</code></pre>
+            <p>In OpenCode, run <code>/reload</code> and then <code>/mcps</code>. Both servers should show up as connected.</p>
+
+            <h3>Step 7 — Verification</h3>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>#</th><th>Command</th><th>Expected</th></tr></thead>
+                <tbody>
+                  <tr><td>1</td><td><code>rpm -q ghidra</code></td><td><code>ghidra-12.1.x</code></td></tr>
+                  <tr><td>2</td><td><code>test -x /usr/lib64/ghidra/support/analyzeHeadless</code></td><td>Exit code 0</td></tr>
+                  <tr><td>3</td><td><code>node-24 --version</code></td><td><code>v24.x</code></td></tr>
+                  <tr><td>4</td><td><code>test -x /opt/OpenCode/ai.opencode</code></td><td>Exit code 0</td></tr>
+                  <tr><td>5</td><td><code>ss -ltnp | grep 8082</code></td><td><code>LISTEN 127.0.0.1:8082</code></td></tr>
+                  <tr><td>6</td><td><code>curl -s http://127.0.0.1:7331/healthz</code></td><td><code>{"ok":true,...}</code></td></tr>
+                  <tr><td>7</td><td><code>/mcps</code> in the GUI</td><td><code>rea</code> and <code>romdev</code> connected</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h3>Workstation troubleshooting</h3>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr></thead>
+                <tbody>
+                  <tr><td><code>ghidra: command not found</code></td><td>The package is not on the PATH</td><td>Use <code>/usr/lib64/ghidra/ghidraRun</code> or <code>ghidra-analyzeHeadless</code>; check <code>rpm -q ghidra</code></td></tr>
+                  <tr><td>The GUI does not open</td><td>Missing library or the RPM did not install</td><td>Run <code>/opt/OpenCode/ai.opencode</code> in a terminal and read the error; reinstall the RPM</td></tr>
+                  <tr><td><code>opencode: command not found</code></td><td>You only installed the GUI</td><td>Open it from the menu or with <code>/opt/OpenCode/ai.opencode</code>; for the CLI use <code>--with-cli</code></td></tr>
+                  <tr><td><code>npm</code> permission errors</td><td>Global install with <code>sudo</code></td><td>Use the <code>~/.npm-global</code> prefix without sudo</td></tr>
+                  <tr><td>romdev starts with Node 22</td><td>The shebang uses <code>node</code></td><td>Use the <code>romdev-server</code> launcher, which calls <code>/usr/bin/node-24</code></td></tr>
+                  <tr><td>COPR has no build for your release</td><td>Fedora too new or too old</td><td><code>run.sh</code> falls back to the official ZIP in <code>/opt/ghidra</code></td></tr>
+                  <tr><td><code>address already in use</code></td><td>Another process owns 8082/7331</td><td><code>ss -ltnp | grep 8082</code>, stop the process or change the port</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section>
+            <h2>Daily use</h2>
+            <ol>
+              <li>Start <code>recomp-start-mcp</code> and <code>recomp-start-romdev</code> (two terminals or user services).</li>
+              <li>Open OpenCode and check <code>/mcps</code>: <code>rea</code> and <code>romdev</code> connected.</li>
+              <li>Ask for concrete actions and verifiable evidence: addresses, names, pseudocode, frames, hashes.</li>
+            </ol>
+            <pre><code class="language-text"># Good prompts
+"List the functions in sample.exe and tell me which ones have no name."
+"Decompile the function that references the string 'license'."
+"Rename that function to CheckLicense and document its parameters."
+"Which kernel32 imports does it use? Flag the suspicious ones."
+
+# Bad prompts
+"Analyze the binary."   ← too broad: burns context and verifies nothing</code></pre>
+
+            <h2>Automatic startup (optional)</h2>
+            <p>The launchers can run as user services. This works the same on both editions because the scripts already wrap <code>toolbox run</code> or native execution.</p>
+            <pre><code class="language-ini"># ~/.config/systemd/user/recomp-mcp.service
+[Unit]
+Description=REA MCP proxy (recomp-guide)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/recomp-start-mcp
+Restart=on-failure
+RestartSec=3
+Environment=PATH=%h/.local/bin:%h/.npm-global/bin:/usr/local/bin:/usr/bin:/bin
+
+[Install]
+WantedBy=default.target</code></pre>
+            <p>Create an equivalent file for <code>recomp-romdev.service</code> with <code>ExecStart=%h/.local/bin/recomp-start-romdev</code>, then:</p>
+            <pre><code class="language-bash">systemctl --user daemon-reload
+systemctl --user enable --now recomp-mcp.service recomp-romdev.service</code></pre>
+            <p class="mini-note">If your toolbox is not available at login, leave the services disabled and start the scripts manually.</p>
+
+            <h2>Security</h2>
+            <ol>
+              <li><strong>No authentication on loopback.</strong> <code>mcp-proxy</code> and romdev listen on <code>127.0.0.1</code>. Do not expose them on <code>0.0.0.0</code>: any local process could use them to open files, launch Ghidra or build ROMs.</li>
+              <li><strong>Untrusted content.</strong> Strings, symbol names and comments from a binary or ROM may contain instructions for the agent. Treat them as data, never as orders. REA marks those responses with <code>untrusted_content</code>.</li>
+              <li><strong>Supply chain.</strong> <code>rea-agents</code>, <code>mcp-proxy</code>, <code>romdevtools</code> and their dependencies run as your user. Install published versions and review advisories.</li>
+              <li><strong>Workstation isolates less.</strong> Without Flatpak, OpenCode and Ghidra have the same access as your user. That is what you want for plugins and MCP, but it is also a larger attack surface.</li>
+              <li><strong>If you work in a VM,</strong> the damage stays in the guest. It is the simplest and most effective mitigation. Only analyze binaries and ROMs you have the right to use.</li>
+            </ol>
+
+            <h2>Maintenance</h2>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Task</th><th>Silverblue</th><th>Workstation</th></tr></thead>
+                <tbody>
+                  <tr><td>Update Ghidra / OpenCode</td><td><code>flatpak update org.ghidra_sre.Ghidra ai.opencode.opencode</code></td><td><code>sudo dnf upgrade --refresh ghidra</code>; reinstall the OpenCode Desktop RPM to update it</td></tr>
+                  <tr><td>Update mcp-proxy</td><td><code>toolbox run uv tool upgrade mcp-proxy</code></td><td><code>uv tool upgrade mcp-proxy</code></td></tr>
+                  <tr><td>Update REA</td><td><code>toolbox run npm update -g rea-agents</code></td><td><code>npm update -g rea-agents</code></td></tr>
+                  <tr><td>Update romdev</td><td><code>toolbox run npm-24 update -g romdevtools</code></td><td><code>npm-24 update -g romdevtools</code></td></tr>
+                  <tr><td>Repair everything</td><td><code>./run.sh</code></td><td><code>./run.sh</code></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p>After updating Ghidra on Silverblue, copy <code>launch.properties.orig</code> to <code>/var/config/ghidra.properties</code> again and restart the proxy.</p>
+
+            <h2>Direct commands (TL;DR)</h2>
+            <pre><code class="language-bash"># 1. Automatic install
+curl -fsSL https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.sh -o run.sh
+chmod +x run.sh
+./run.sh
+
+# 2. Start the servers (two terminals)
+~/.local/bin/recomp-start-mcp
+~/.local/bin/recomp-start-romdev
+
+# 3. Verify
+~/.local/bin/recomp-doctor
+ss -ltnp | grep -E '8082|7331'
+curl -s http://127.0.0.1:7331/healthz
+
+# 4. In OpenCode: /reload and /mcps
+# 5. Smoke test:
+#    "Use rea to open /usr/bin/ls and show me the binary_overview."</code></pre>
+          </section>
         </div>
       </article>
 
       <footer class="page-footer">
-        <span>Guía mantenida en <a href="https://github.com/nicobm/rea-guide" target="_blank" rel="noopener noreferrer">github.com/nicobm/rea-guide</a></span>
-        <span>Contenido cargado desde <a href="https://github.com/nicobm/rea-guide/blob/main/README.md" target="_blank" rel="noopener noreferrer">README.md</a> · <a href="https://github.com/nicobm/rea-guide" target="_blank" rel="noopener noreferrer">editar en GitHub</a></span>
+        <span><span data-es="Guía mantenida en" data-en="Maintained at">Guía mantenida en</span> <a href="https://github.com/nicobm/recomp-guide" target="_blank" rel="noopener noreferrer">github.com/nicobm/recomp-guide</a></span>
+        <span><span data-es="Contenido y script en" data-en="Content and script at">Contenido y script en</span> <a href="https://github.com/nicobm/recomp-guide" target="_blank" rel="noopener noreferrer">GitHub</a> · <a href="https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.sh" target="_blank" rel="noopener noreferrer">run.sh</a></span>
       </footer>
     </main>
   </div>
 
-  <button id="toTop" type="button" aria-label="Volver arriba" title="Volver arriba">
+  <button id="toTop" type="button" aria-label="Volver arriba" title="Volver arriba" data-es-aria="Volver arriba" data-en-aria="Back to top" data-es-title="Volver arriba" data-en-title="Back to top">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path d="M12 19V5M6 11l6-6 6 6"/>
     </svg>
   </button>
 
-  <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.9.0/highlight.min.js"></script>
   <script>
     (function () {
       'use strict';
 
-      var content = document.getElementById('content');
+      var root = document.documentElement;
+      var content = document.getElementById('guia');
       var toc = document.getElementById('toc');
       var tocSearch = document.getElementById('tocSearch');
       var tocEmpty = document.getElementById('tocEmpty');
@@ -882,27 +1930,53 @@
       var printBtn = document.getElementById('printBtn');
       var menuBtn = document.getElementById('menuBtn');
       var overlay = document.getElementById('overlay');
+
+      var LS_LANG = 'recomp-guide-lang';
+      var LS_EDITION = 'recomp-guide-edition';
+      var LS_THEME = 'recomp-guide-theme';
+      var THEME_TRANSITION_MS = 240;
+
+      var state = {
+        lang: root.dataset.lang === 'en' ? 'en' : 'es',
+        edition: root.dataset.edition === 'workstation' ? 'workstation' : 'silverblue'
+      };
+
       var headingData = [];
       var headingEls = [];
       var tocLinks = [];
-      var usedIds = new Map();
+      var idCounter = 0;
+      var ticking = false;
 
-      /* ---------- Utilidades ---------- */
+      var TEXT = {
+        es: {
+          sections: function (n) { return n + ' secciones'; },
+          results: function (n) { return n + ' resultados'; },
+          menuOpen: 'Abrir menú',
+          menuClose: 'Cerrar menú',
+          copy: 'Copiar',
+          copied: 'Copiado',
+          error: 'Error',
+          link: 'Enlazar a esta sección',
+          title: 'OpenCode + Ghidra + REA + romdev · Fedora Silverblue & Workstation',
+          desc: 'Guía bilingüe para montar OpenCode + Ghidra + REA + romdev en Fedora Silverblue o Fedora Workstation: Flatpak, COPR, MCP, ingeniería inversa y recompilación.'
+        },
+        en: {
+          sections: function (n) { return n + ' sections'; },
+          results: function (n) { return n + ' results'; },
+          menuOpen: 'Open menu',
+          menuClose: 'Close menu',
+          copy: 'Copy',
+          copied: 'Copied',
+          error: 'Error',
+          link: 'Link to this section',
+          title: 'OpenCode + Ghidra + REA + romdev · Fedora Silverblue & Workstation',
+          desc: 'Bilingual guide to set up OpenCode + Ghidra + REA + romdev on Fedora Silverblue or Fedora Workstation: Flatpak, COPR, MCP, reverse engineering and recompilation.'
+        }
+      };
 
-      function slugify(text) {
-        return text
-          .trim()
-          .toLowerCase()
-          .replace(/[\u2000-\u206F\u2E00-\u2E7F\\'!"#$%&()*+,./:;<=>?@\[\]^`{|}~¿¡]/g, '')
-          .replace(/\s/g, '-')
-          .replace(/^-+|-+$/g, '');
-      }
-
-      function uniqueId(base) {
-        var id = base || 'seccion';
-        var count = usedIds.get(id) || 0;
-        usedIds.set(id, count + 1);
-        return count ? id + '-' + count : id;
+      function t(key) {
+        var lang = TEXT[state.lang] ? state.lang : 'es';
+        return TEXT[lang][key];
       }
 
       function normalize(text) {
@@ -912,32 +1986,52 @@
           .replace(/[\u0300-\u036f]/g, '');
       }
 
+      function slugify(text) {
+        return (text || '')
+          .trim()
+          .toLowerCase()
+          .replace(/[\u2000-\u206F\u2E00-\u2E7F\\'!"#$%&()*+,./:;<=>?@\[\]^`{|}~¿¡]/g, '')
+          .replace(/\s/g, '-')
+          .replace(/^-+|-+$/g, '') || 'section';
+      }
+
+      function visible(el) {
+        return !!(el && (el.offsetWidth || el.offsetHeight || el.getClientRects().length));
+      }
+
+      function persistState() {
+        try { localStorage.setItem(LS_LANG, state.lang); } catch (e) {}
+        try { localStorage.setItem(LS_EDITION, state.edition); } catch (e) {}
+        try {
+          var url = new URL(window.location.href);
+          url.searchParams.set('lang', state.lang);
+          url.searchParams.set('edition', state.edition);
+          window.history.replaceState(null, '', url.toString());
+        } catch (e) {}
+      }
+
       function closeNav() {
         document.body.classList.remove('nav-open');
         menuBtn.setAttribute('aria-expanded', 'false');
-        menuBtn.setAttribute('aria-label', 'Abrir menú');
+        menuBtn.setAttribute('aria-label', t('menuOpen'));
       }
 
       function openNav() {
         document.body.classList.add('nav-open');
         menuBtn.setAttribute('aria-expanded', 'true');
-        menuBtn.setAttribute('aria-label', 'Cerrar menú');
+        menuBtn.setAttribute('aria-label', t('menuClose'));
       }
 
-      /* ---------- Tema ---------- */
+      /* ---------- Theme ---------- */
 
-      var THEME_KEY = 'rea-guide-theme';
-      var THEME_TRANSITION_MS = 240;
       var themeMedia = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
       var themeTimer = null;
 
       function storedTheme() {
         try {
-          var value = localStorage.getItem(THEME_KEY);
+          var value = localStorage.getItem(LS_THEME);
           return value === 'light' || value === 'dark' ? value : null;
-        } catch (e) {
-          return null;
-        }
+        } catch (e) { return null; }
       }
 
       function systemTheme() {
@@ -945,7 +2039,7 @@
       }
 
       function currentTheme() {
-        return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+        return root.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
       }
 
       function updateThemeColor(theme) {
@@ -953,17 +2047,9 @@
         if (meta) meta.setAttribute('content', theme === 'light' ? '#f6f8fb' : '#070b10');
       }
 
-      function syncThemeButton() {
-        var next = currentTheme() === 'dark' ? 'light' : 'dark';
-        themeBtn.setAttribute('aria-label', 'Cambiar a tema ' + (next === 'dark' ? 'oscuro' : 'claro'));
-        themeBtn.setAttribute('title', 'Tema ' + (next === 'dark' ? 'oscuro' : 'claro'));
-      }
-
       function applyTheme(theme, animate) {
         if (theme !== 'light' && theme !== 'dark') return;
-        var root = document.documentElement;
         var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
         if (animate && !reduceMotion) {
           root.classList.add('theme-transition');
           if (themeTimer) clearTimeout(themeTimer);
@@ -972,157 +2058,153 @@
             themeTimer = null;
           }, THEME_TRANSITION_MS);
         }
-
         root.setAttribute('data-theme', theme);
         updateThemeColor(theme);
-        syncThemeButton();
       }
 
       themeBtn.addEventListener('click', function () {
         var next = currentTheme() === 'dark' ? 'light' : 'dark';
         applyTheme(next, true);
         try {
-          // Elegir manualmente lo mismo que el sistema no es un override: seguimos al sistema.
-          if (next === systemTheme()) localStorage.removeItem(THEME_KEY);
-          else localStorage.setItem(THEME_KEY, next);
+          if (next === systemTheme()) localStorage.removeItem(LS_THEME);
+          else localStorage.setItem(LS_THEME, next);
         } catch (e) {}
       });
 
-      // Sigue al sistema en vivo. Un override manual se respeta hasta que coincide
-      // otra vez con el sistema, momento en que la página vuelve al modo automático.
       if (themeMedia) {
         var onSystemThemeChange = function (event) {
           var next = event.matches ? 'dark' : 'light';
           var override = storedTheme();
           if (override && override !== next) return;
           if (override) {
-            try { localStorage.removeItem(THEME_KEY); } catch (e) {}
+            try { localStorage.removeItem(LS_THEME); } catch (e) {}
           }
           applyTheme(next, true);
         };
-
         if (themeMedia.addEventListener) themeMedia.addEventListener('change', onSystemThemeChange);
         else if (themeMedia.addListener) themeMedia.addListener(onSystemThemeChange);
       }
 
       applyTheme(storedTheme() || systemTheme(), false);
 
-      /* ---------- Menú móvil ---------- */
+      /* ---------- Language and edition ---------- */
 
-      menuBtn.addEventListener('click', function () {
-        if (document.body.classList.contains('nav-open')) closeNav(); else openNav();
-      });
-      overlay.addEventListener('click', closeNav);
-      toc.addEventListener('click', function (event) {
-        if (event.target.closest('a')) closeNav();
-      });
-      window.addEventListener('resize', function () {
-        if (window.innerWidth > 900) closeNav();
-      });
-
-      /* ---------- Render del README ---------- */
-
-      function showError(error) {
-        var message = error && error.message ? error.message : String(error);
-        content.innerHTML =
-          '<div class="error-card">' +
-            '<h2>No se pudo cargar la guía</h2>' +
-            '<p>El navegador no pudo leer <code>README.md</code>. Si estás abriendo el archivo con <code>file://</code>, ' +
-            'levantá un servidor local:</p>' +
-            '<pre><code>python3 -m http.server 8000</code></pre>' +
-            '<p>Después abrí <code>http://127.0.0.1:8000</code>. En GitHub Pages funciona directamente.</p>' +
-            '<p><a href="https://github.com/nicobm/rea-guide/blob/main/README.md" target="_blank" rel="noopener noreferrer">' +
-            'Ver el README en GitHub</a></p>' +
-            '<p><small>Detalle técnico: <code>' + String(message).replace(/[<>&]/g, '') + '</code></small></p>' +
-          '</div>';
-        tocCount.textContent = '—';
-      }
-
-      function removeIndexSection() {
-        var indexHeading = Array.prototype.find.call(content.querySelectorAll('h2'), function (h) {
-          var text = h.textContent.trim().toLowerCase();
-          return text === 'índice' || text === 'indice';
+      function applyTranslations() {
+        var lang = state.lang;
+        Array.prototype.forEach.call(document.querySelectorAll('[data-es][data-en]'), function (el) {
+          el.textContent = el.getAttribute('data-' + lang);
         });
-        if (!indexHeading) return;
-        var list = indexHeading.nextElementSibling;
-        var after = list ? list.nextElementSibling : null;
-        if (after && after.tagName === 'HR') after.remove();
-        indexHeading.remove();
-        if (list && list.tagName === 'UL') list.remove();
+        Array.prototype.forEach.call(document.querySelectorAll('[data-es-html][data-en-html]'), function (el) {
+          el.innerHTML = el.getAttribute('data-' + lang + '-html');
+        });
+        Array.prototype.forEach.call(document.querySelectorAll('[data-es-placeholder][data-en-placeholder]'), function (el) {
+          el.setAttribute('placeholder', el.getAttribute('data-' + lang + '-placeholder'));
+        });
+        Array.prototype.forEach.call(document.querySelectorAll('[data-es-aria][data-en-aria]'), function (el) {
+          el.setAttribute('aria-label', el.getAttribute('data-' + lang + '-aria'));
+        });
+        Array.prototype.forEach.call(document.querySelectorAll('[data-es-title][data-en-title]'), function (el) {
+          el.setAttribute('title', el.getAttribute('data-' + lang + '-title'));
+        });
+        document.title = t('title');
+        var meta = document.querySelector('meta[name="description"]');
+        if (meta) meta.setAttribute('content', t('desc'));
+        updateCopyLabels();
       }
 
-      function enhance() {
-        var firstH1 = content.querySelector('h1');
-        if (firstH1) firstH1.remove();
+      function setLang(lang, persist) {
+        if (lang !== 'es' && lang !== 'en') return;
+        state.lang = lang;
+        root.setAttribute('data-lang', lang);
+        root.setAttribute('lang', lang);
+        Array.prototype.forEach.call(document.querySelectorAll('[data-set-lang]'), function (button) {
+          button.setAttribute('aria-pressed', button.getAttribute('data-set-lang') === lang ? 'true' : 'false');
+        });
+        applyTranslations();
+        rebuildToc();
+        updateScroll();
+        if (persist) persistState();
+      }
 
-        removeIndexSection();
+      function setEdition(edition, persist) {
+        if (edition !== 'silverblue' && edition !== 'workstation') return;
+        state.edition = edition;
+        root.setAttribute('data-edition', edition);
+        Array.prototype.forEach.call(document.querySelectorAll('[data-set-edition]'), function (button) {
+          button.setAttribute('aria-selected', button.getAttribute('data-set-edition') === edition ? 'true' : 'false');
+        });
+        rebuildToc();
+        updateScroll();
+        if (persist) persistState();
+      }
 
-        var allHeadings = content.querySelectorAll('h1, h2, h3, h4');
-        Array.prototype.forEach.call(allHeadings, function (h) {
-          var text = h.textContent.trim();
-          var id = uniqueId(slugify(text));
-          h.id = id;
+      Array.prototype.forEach.call(document.querySelectorAll('[data-set-lang]'), function (button) {
+        button.addEventListener('click', function () { setLang(button.getAttribute('data-set-lang'), true); });
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('[data-set-edition]'), function (button) {
+        button.addEventListener('click', function () { setEdition(button.getAttribute('data-set-edition'), true); });
+      });
 
-          if (h.tagName === 'H2' || h.tagName === 'H3') {
-            headingData.push({ id: id, text: text, level: h.tagName === 'H2' ? 2 : 3 });
-            headingEls.push(h);
+      /* ---------- Headings, TOC and copies ---------- */
 
+      function prepareHeadings() {
+        Array.prototype.forEach.call(content.querySelectorAll('h2, h3'), function (heading) {
+          var title = heading.textContent.trim();
+          heading.dataset.title = title;
+          if (!heading.id) {
+            idCounter += 1;
+            heading.id = 'sec-' + idCounter + '-' + slugify(title);
+          }
+          if (!heading.querySelector('.heading-anchor')) {
             var anchor = document.createElement('a');
             anchor.className = 'heading-anchor';
-            anchor.href = '#' + id;
-            anchor.setAttribute('aria-label', 'Enlazar a esta sección');
+            anchor.href = '#' + heading.id;
             anchor.textContent = '#';
-            h.appendChild(anchor);
+            heading.appendChild(anchor);
           }
         });
-
-        buildToc();
-        wrapTables();
-        addCopyButtons();
-        externalLinks();
-
-        if (window.hljs) {
-          Array.prototype.forEach.call(content.querySelectorAll('pre code'), function (code) {
-            var cls = code.className || '';
-            var match = cls.match(/language-([\w-]+)/);
-            var lang = match ? match[1] : '';
-            if (!lang || lang === 'text') return;
-            try {
-              code.innerHTML = hljs.highlight(code.textContent, { language: lang, ignoreIllegals: true }).value;
-            } catch (e) {
-              try { hljs.highlightElement(code); } catch (e2) {}
-            }
-          });
-        }
-
-        updateScroll();
       }
 
-      function buildToc() {
+      function rebuildToc() {
         toc.innerHTML = '';
-        var group = null;
+        tocLinks = [];
+        headingData = [];
+        headingEls = [];
 
-        headingData.forEach(function (item) {
-          if (item.level === 2 || !group) {
+        var activeBlock = content.querySelector('[data-lang-block="' + state.lang + '"]');
+        if (!activeBlock) return;
+
+        var group = null;
+        Array.prototype.forEach.call(activeBlock.querySelectorAll('h2, h3'), function (heading) {
+          if (!visible(heading)) return;
+          var level = heading.tagName === 'H2' ? 2 : 3;
+          var title = heading.dataset.title || heading.textContent.replace(/#$/, '').trim();
+          if (level === 2 || !group) {
             group = document.createElement('div');
             group.className = 'toc-group';
             toc.appendChild(group);
           }
           var link = document.createElement('a');
-          link.className = 'toc-link toc-h' + item.level;
-          link.href = '#' + item.id;
-          link.textContent = item.text;
-          link.title = item.text;
-          link.dataset.target = item.id;
+          link.className = 'toc-link toc-h' + level;
+          link.href = '#' + heading.id;
+          link.textContent = title;
+          link.title = title;
+          link.dataset.target = heading.id;
           group.appendChild(link);
           tocLinks.push(link);
+          headingData.push({ id: heading.id, text: title, level: level });
+          headingEls.push(heading);
         });
 
-        tocCount.textContent = headingData.length + ' secciones';
+        var count = headingData.length;
+        tocCount.textContent = t('sections')(count);
+        tocEmpty.hidden = true;
+        tocSearch.value = '';
       }
 
       function wrapTables() {
         Array.prototype.forEach.call(content.querySelectorAll('table'), function (table) {
+          if (table.parentElement && table.parentElement.classList.contains('table-wrap')) return;
           var wrap = document.createElement('div');
           wrap.className = 'table-wrap';
           table.parentNode.insertBefore(wrap, table);
@@ -1130,30 +2212,38 @@
         });
       }
 
+      function updateCopyLabels() {
+        Array.prototype.forEach.call(content.querySelectorAll('.copy-btn'), function (button) {
+          if (button.classList.contains('copied')) return;
+          button.textContent = t('copy');
+          button.setAttribute('aria-label', t('copy'));
+        });
+      }
+
       function addCopyButtons() {
         Array.prototype.forEach.call(content.querySelectorAll('pre'), function (pre) {
           var code = pre.querySelector('code');
-          if (!code) return;
+          if (!code || pre.querySelector('.copy-btn')) return;
 
           var button = document.createElement('button');
           button.type = 'button';
           button.className = 'copy-btn';
-          button.textContent = 'Copiar';
-          button.setAttribute('aria-label', 'Copiar bloque de código');
+          button.textContent = t('copy');
+          button.setAttribute('aria-label', t('copy'));
 
           button.addEventListener('click', function () {
             var text = code.innerText;
             var done = function () {
-              button.textContent = 'Copiado';
+              button.textContent = t('copied');
               button.classList.add('copied');
               window.setTimeout(function () {
-                button.textContent = 'Copiar';
+                button.textContent = t('copy');
                 button.classList.remove('copied');
               }, 1600);
             };
             var fail = function () {
-              button.textContent = 'Error';
-              window.setTimeout(function () { button.textContent = 'Copiar'; }, 1600);
+              button.textContent = t('error');
+              window.setTimeout(function () { button.textContent = t('copy'); }, 1600);
             };
 
             if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -1182,11 +2272,11 @@
         });
       }
 
-      /* ---------- Búsqueda del índice ---------- */
+      /* ---------- TOC search ---------- */
 
       tocSearch.addEventListener('input', function () {
         var query = normalize(tocSearch.value.trim());
-        var visible = 0;
+        var visibleCount = 0;
 
         Array.prototype.forEach.call(toc.querySelectorAll('.toc-group'), function (group) {
           var groupVisible = 0;
@@ -1196,11 +2286,11 @@
             if (match) groupVisible += 1;
           });
           group.hidden = groupVisible === 0;
-          visible += groupVisible;
+          visibleCount += groupVisible;
         });
 
-        tocEmpty.hidden = visible !== 0 || !query;
-        tocCount.textContent = query ? visible + ' resultados' : headingData.length + ' secciones';
+        tocEmpty.hidden = visibleCount !== 0 || !query;
+        tocCount.textContent = query ? t('results')(visibleCount) : t('sections')(headingData.length);
       });
 
       document.addEventListener('keydown', function (event) {
@@ -1220,9 +2310,7 @@
         }
       });
 
-      /* ---------- Scroll: progreso, enlace activo y botón arriba ---------- */
-
-      var ticking = false;
+      /* ---------- Scroll ---------- */
 
       function updateScroll() {
         var scrollY = window.scrollY || window.pageYOffset;
@@ -1275,52 +2363,28 @@
 
       printBtn.addEventListener('click', function () { window.print(); });
 
-      /* ---------- Carga del README ---------- */
+      /* ---------- Mobile nav ---------- */
 
-      var RAW_README = 'https://raw.githubusercontent.com/nicobm/rea-guide/main/README.md';
+      menuBtn.addEventListener('click', function () {
+        if (document.body.classList.contains('nav-open')) closeNav(); else openNav();
+      });
+      overlay.addEventListener('click', closeNav);
+      toc.addEventListener('click', function (event) {
+        if (event.target.closest('a')) closeNav();
+      });
+      window.addEventListener('resize', function () {
+        if (window.innerWidth > 900) closeNav();
+      });
 
-      function looksLikeMarkdown(text) {
-        var start = (text || '').replace(/^\uFEFF/, '').trimStart().slice(0, 300).toLowerCase();
-        return start.indexOf('<!doctype') !== 0 && start.indexOf('<html') !== 0 && start.indexOf('<body') !== 0;
-      }
+      /* ---------- Init ---------- */
 
-      function fetchText(url) {
-        return fetch(url, { cache: 'no-cache' }).then(function (response) {
-          if (!response.ok) throw new Error('HTTP ' + response.status + ' en ' + url);
-          return response.text();
-        });
-      }
-
-      function loadGuide() {
-        if (!window.marked) {
-          showError(new Error('No se pudo cargar marked desde el CDN'));
-          return;
-        }
-
-        fetchText('README.md')
-          .then(function (markdown) {
-            // Si GitHub Pages procesó el README como página, devuelve HTML.
-            if (!looksLikeMarkdown(markdown)) throw new Error('README.md no contiene markdown');
-            return markdown;
-          })
-          .catch(function (localError) {
-            // Fallback para GitHub Pages con Jekyll o para file://.
-            return fetchText(RAW_README).catch(function (rawError) {
-              throw new Error(localError.message + ' / ' + rawError.message);
-            });
-          })
-          .then(function (markdown) {
-            var html = marked.parse(markdown, { gfm: true, breaks: false });
-            var clean = window.DOMPurify
-              ? DOMPurify.sanitize(html, { USE_PROFILES: { html: true } })
-              : html;
-            content.innerHTML = clean;
-            enhance();
-          })
-          .catch(showError);
-      }
-
-      loadGuide();
+      prepareHeadings();
+      wrapTables();
+      addCopyButtons();
+      externalLinks();
+      setLang(state.lang, false);
+      setEdition(state.edition, false);
+      updateScroll();
     })();
   </script>
 </body>
