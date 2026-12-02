@@ -91,7 +91,6 @@ class Tee:
 
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        self._path = path
         self._saved = (os.dup(1), os.dup(2))
         self._log = open(path, "ab", buffering=0)
         read_fd, write_fd = os.pipe()
@@ -202,7 +201,7 @@ def run(
     except FileNotFoundError:
         die(f"Missing command: {argv[0]}")
     except subprocess.CalledProcessError as exc:
-        raise SystemExit(exc.returncode)
+        raise SystemExit(exc.returncode) from None
 
 
 def confirm(question: str, default: str = "n") -> bool:
@@ -563,6 +562,7 @@ DOCTOR_TEMPLATE = '''#!/usr/bin/env python3
 """recomp-guide doctor: report the state of the MCP stack."""
 
 import json
+import os
 import subprocess
 import sys
 import urllib.request
@@ -662,8 +662,7 @@ def main():
     print("  uv:           %s" % version("uv", "--version"))
     gui = (
         "ready (/opt/OpenCode/ai.opencode)"
-        if (Path("/opt/OpenCode/ai.opencode").is_file()
-            and Path("/opt/OpenCode/ai.opencode").stat().st_mode & 0o111)
+        if os.access("/opt/OpenCode/ai.opencode", os.X_OK)
         else "missing"
     )
     print("  opencode GUI: %s" % gui)
@@ -673,9 +672,9 @@ def main():
     print("  rea:          %s" % version(str(HOME / ".npm-global/bin/rea"), "--version"))
     print("  mcp-proxy:    %s" % version(str(HOME / ".local/bin/mcp-proxy"), "--version"))
     romdev = HOME / ".local/bin/romdev-server"
-    print("  romdev:       %s" % ("ready" if romdev.is_file() else "missing"))
+    print("  romdev:       %s" % ("ready" if os.access(romdev, os.X_OK) else "missing"))
     github = HOME / ".local/bin/github-mcp-server"
-    print("  github-mcp:   %s" % ("ready" if github.is_file() else "missing"))
+    print("  github-mcp:   %s" % ("ready" if os.access(github, os.X_OK) else "missing"))
     env_file = HOME / ".config/recomp-guide/github.env"
     configured = False
     try:
@@ -880,7 +879,7 @@ def verify_mcp_stack() -> None:
     failed = 0
 
     if INSTALL_SERVICES:
-        for name, url in zip(names, urls):
+        for name, url in zip(names, urls, strict=True):
             if wait_for_mcp(url, 30):
                 ok(f"{name} answers on {url}")
             else:
@@ -889,7 +888,9 @@ def verify_mcp_stack() -> None:
                 failed = 1
     else:
         processes: dict[str, tuple[subprocess.Popen[bytes], object, str]] = {}
-        for name, url, port, launcher in zip(names, urls, ports, launchers):
+        for name, url, port, launcher in zip(
+            names, urls, ports, launchers, strict=True
+        ):
             if mcp_probe(url):
                 ok(f"{name} answers on {url}")
                 continue
@@ -1522,6 +1523,10 @@ def main(argv: list[str] | None = None) -> int:
     global ASSUME_YES, CONFIRM_INSTALL, DRY_RUN, INSTALL_SERVICES
     global UNINSTALL, TOKEN_RESET, INSTALL_GITHUB, WITH_CLI, ARCH, LOG_FILE
     global OPENCODE_DESKTOP_RPM
+
+    if sys.version_info < (3, 10):
+        print("recomp-guide requires Python 3.10 or newer.", file=sys.stderr)
+        return 1
 
     args = parse_args(argv)
     ASSUME_YES = args.yes

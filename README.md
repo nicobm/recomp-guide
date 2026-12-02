@@ -115,7 +115,7 @@ Activá la aceleración 3D de Boxes si vas a usar `playtest` o la GUI de Ghidra.
 ### 4. Requisitos
 
 - Fedora Workstation 44 o superior (probado en Fedora 45).
-- Python 3.9 o superior. El instalador es **100% Python** y solo usa la biblioteca estándar.
+- Python 3.10 o superior. El instalador es **100% Python** y solo usa la biblioteca estándar.
 - `x86_64`. En `aarch64` el RPM de OpenCode cambia de URL; el resto debería funcionar igual.
 - 8 GB de RAM y 15 GB libres. Ghidra (~750 MB) y OpenCode (~790 MB) son los paquetes más
   grandes.
