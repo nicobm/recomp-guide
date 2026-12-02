@@ -10,6 +10,11 @@ recompilación, y el GitHub MCP para buscar en repos de descompilación.
 Nada de capas intermedias: todo vive en tu `$HOME` o en paquetes del sistema, habla por
 `127.0.0.1` y corre como tu usuario.
 
+> **100% Python.** El repo contiene `run.py`, este README y un `.gitignore`. El instalador y
+> todos los lanzadores que genera (`recomp-start-*`, `recomp-doctor`, `romdev-server`) son
+> scripts de Python con la biblioteca estándar. No hay `index.html`, sitio estático ni GitHub
+> Pages.
+
 > **No hay toolbox.** `toolbox` es una herramienta de contenedores para sistemas inmutables;
 > acá instalamos paquetes nativos. OpenCode no “entra” a un contenedor: habla por
 > HTTP con procesos que corren en tu misma sesión.
@@ -36,7 +41,7 @@ Ghidra nativo (COPR)
   2. [Quién es quién](#2-quién-es-quién)
   3. [Por qué Workstation en una VM de GNOME Boxes](#3-por-qué-workstation-en-una-vm-de-gnome-boxes)
   4. [Requisitos](#4-requisitos)
-  5. [Instalación automática con run.sh](#5-instalación-automática-con-runsh)
+  5. [Instalación automática con run.py](#5-instalación-automática-con-runpy)
   6. [Instalación manual paso a paso](#6-instalación-manual-paso-a-paso)
   7. [Verificación](#7-verificación)
   8. [Uso diario](#8-uso-diario)
@@ -110,6 +115,7 @@ Activá la aceleración 3D de Boxes si vas a usar `playtest` o la GUI de Ghidra.
 ### 4. Requisitos
 
 - Fedora Workstation 44 o superior (probado en Fedora 45).
+- Python 3.9 o superior. El instalador es **100% Python** y solo usa la biblioteca estándar.
 - `x86_64`. En `aarch64` el RPM de OpenCode cambia de URL; el resto debería funcionar igual.
 - 8 GB de RAM y 15 GB libres. Ghidra (~750 MB) y OpenCode (~790 MB) son los paquetes más
   grandes.
@@ -126,17 +132,27 @@ ss -ltn | grep -E ':(8082|7331)\b' || echo "puertos libres"
 
 ---
 
-### 5. Instalación automática con run.sh
+### 5. Instalación automática con run.py
 
-El script hace todo lo de la Parte 1 y deja el entorno funcionando:
+El repo es **100% Python**: el instalador y los lanzadores que genera son scripts de Python
+(biblioteca estándar, sin dependencias). No hay `index.html`, sitio estático ni GitHub Pages:
+la guía es este README y el instalador es `run.py`. El antiguo `run.sh` ya no existe.
+
+El instalador hace todo lo de la Parte 1 y deja el entorno funcionando:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.sh -o run.sh
-chmod +x run.sh
-./run.sh
+curl -fsSL https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.py -o run.py
+python3 run.py
 ```
 
-Por defecto **no pregunta nada** y arranca. Si querés que confirme antes, usá `./run.sh --confirm`.
+También podés darle permisos de ejecución y lanzarlo directamente:
+
+```bash
+chmod +x run.py
+./run.py
+```
+
+Por defecto **no pregunta nada** y arranca. Si querés que confirme antes, usá `./run.py --confirm`.
 
 | Opción | Qué hace |
 | --- | --- |
@@ -161,7 +177,8 @@ Por defecto **no pregunta nada** y arranca. Si querés que confirme antes, usá 
 6. `mcp-proxy`, `rea-agents` + el skill de REA, y `romdevtools`.
 7. `github-mcp-server` en modo read-only y el lanzador `recomp-start-github`.
 8. `~/.config/opencode/opencode.json` con rea, romdev y github.
-9. Lanzadores `recomp-start-mcp`, `recomp-start-romdev`, `recomp-start-github` y `recomp-doctor`.
+9. Lanzadores Python `recomp-start-mcp`, `recomp-start-romdev`, `recomp-start-github` y
+   `recomp-doctor` (más `romdev-server`).
 10. Servicios de usuario `recomp-mcp` y `recomp-romdev`, habilitados y arrancados.
 11. Un smoke test real de los endpoints de REA y romdev.
 
@@ -171,7 +188,7 @@ El log completo queda en `~/.cache/recomp-guide/install-*.log`.
 
 ### 6. Instalación manual paso a paso
 
-Si preferís entender o repetir cada paso, esto es lo que hace `run.sh`.
+Si preferís entender o repetir cada paso, esto es lo que hace `run.py`.
 
 #### 6.1 Ghidra y Java
 
@@ -184,7 +201,7 @@ rpm -q ghidra
 ls /usr/lib64/ghidra/support/analyzeHeadless
 ```
 
-Si COPR no tiene una compilación para tu release, `run.sh` baja el ZIP oficial y lo deja en
+Si COPR no tiene una compilación para tu release, `run.py` baja el ZIP oficial y lo deja en
 `/opt/ghidra` con enlaces en `/usr/local/bin`.
 
 #### 6.2 Node 24, uv y bibliotecas
@@ -213,7 +230,7 @@ sudo dnf install -y \
 ```
 
 > **GUI, no CLI:** `https://opencode.ai/v2/install` instala el CLI/TUI. La aplicación de
-> escritorio es el RPM. Si querés los dos, usá `./run.sh --with-cli`.
+> escritorio es el RPM. Si querés los dos, usá `./run.py --with-cli`.
 
 #### 6.4 REA, mcp-proxy y el skill
 
@@ -246,10 +263,16 @@ npm-24 config set allow-scripts \
 
 npm-24 install --global romdevtools
 
-cat > "$HOME/.local/bin/romdev-server" <<'EOF'
-#!/bin/sh
-exec /usr/bin/node-24 "$HOME/.npm-global/lib/node_modules/romdevtools/src/mcp/server.js" "$@"
-EOF
+cat > "$HOME/.local/bin/romdev-server" <<'PY'
+#!/usr/bin/env python3
+import os
+import sys
+from pathlib import Path
+
+node = "/usr/bin/node-24"
+server = Path.home() / ".npm-global/lib/node_modules/romdevtools/src/mcp/server.js"
+os.execv(node, [node, str(server), *sys.argv[1:]])
+PY
 chmod +x "$HOME/.local/bin/romdev-server"
 ```
 
@@ -258,21 +281,28 @@ El lanzador evita que el shebang `#!/usr/bin/env node` resuelva al Node 22.
 #### 6.6 Lanzador de REA
 
 ```bash
-cat > "$HOME/.local/bin/recomp-start-mcp" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-GHIDRA_DIR=/usr/lib64/ghidra
-if command -v java >/dev/null 2>&1; then
-  JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
-  export JAVA_HOME
-fi
-exec "$HOME/.local/bin/mcp-proxy" \
-  --stateless --port 8082 --host 127.0.0.1 \
-  --pass-environment \
-  -e GHIDRA_INSTALL_DIR "$GHIDRA_DIR" \
-  -e REA_ANALYSIS_PROVIDER ghidra \
-  -- "$HOME/.npm-global/bin/rea" mcp
-EOF
+cat > "$HOME/.local/bin/recomp-start-mcp" <<'PY'
+#!/usr/bin/env python3
+import os
+import shutil
+from pathlib import Path
+
+ghidra_dir = "/usr/lib64/ghidra"
+java = shutil.which("java")
+if java:
+    os.environ["JAVA_HOME"] = str(Path(java).resolve().parent.parent)
+
+proxy = Path.home() / ".local/bin/mcp-proxy"
+rea = Path.home() / ".npm-global/bin/rea"
+os.execv(str(proxy), [
+    str(proxy),
+    "--stateless", "--port", "8082", "--host", "127.0.0.1",
+    "--pass-environment",
+    "-e", "GHIDRA_INSTALL_DIR", ghidra_dir,
+    "-e", "REA_ANALYSIS_PROVIDER", "ghidra",
+    "--", str(rea), "mcp",
+])
+PY
 chmod +x "$HOME/.local/bin/recomp-start-mcp"
 ```
 
@@ -308,7 +338,7 @@ Agrega búsqueda de código, issues y pull requests de GitHub. Es el complemento
 romdev para proyectos de descompilación por coincidencia: el agente puede leer cómo otro
 proyecto resolvió una función sin que vos copies y pegues.
 
-`run.sh` instala el binario oficial en `~/.local/bin/github-mcp-server` y crea el lanzador
+`run.py` instala el binario oficial en `~/.local/bin/github-mcp-server` y crea el lanzador
 `recomp-start-github`, que corre en modo **read-only** y con los toolsets mínimos:
 
 ```bash
@@ -349,19 +379,19 @@ permissions** no agregues nada.
 
 No le des permisos de escritura: el servidor ya corre en `--read-only`.
 
-Después volvé a correr `./run.sh` para que agregue la entrada `github` a la configuración de
+Después volvé a correr `./run.py` para que agregue la entrada `github` a la configuración de
 OpenCode. Si lo corrés de forma interactiva, el instalador te pide el token con la entrada
 oculta: **no se ve nada al pegar**, y después de Enter confirma cuántos caracteres capturó.
 Verificá con `/mcp`: debe aparecer `github` conectado.
 
-Para borrar el token guardado y la entrada `github` de OpenCode: `./run.sh --token-reset`.
+Para borrar el token guardado y la entrada `github` de OpenCode: `./run.py --token-reset`.
 Pide confirmación; con `--yes` no pregunta. No borra el binario ni el lanzador, así que podés
-volver a correr `./run.sh` para cargar otro token. Después, reiniciá OpenCode o hacé `/reload`.
+volver a correr `./run.py` para cargar otro token. Después, reiniciá OpenCode o hacé `/reload`.
 Esto **no revoca** el token en GitHub: si querés invalidarlo, borralo en
 <https://github.com/settings/personal-access-tokens>. `recomp-doctor` muestra
 `github-mcp: ready` y `github tok: configured`.
 
-Si no querés el servidor, usá `./run.sh --no-github`.
+Si no querés el servidor, usá `./run.py --no-github`.
 
 #### 6.9 Servicios de usuario
 
@@ -399,7 +429,7 @@ systemctl --user enable --now recomp-mcp.service recomp-romdev.service
 Para detenerlos y quitar las unidades sin desinstalar paquetes ni herramientas:
 
 ```bash
-./run.sh --uninstall
+./run.py --uninstall
 ```
 
 ---
@@ -477,9 +507,9 @@ fallo. Corré `/reload` o cerrá y volvé a abrir la app con los servicios ya ac
 | `address already in use` | Otro proceso ocupa 8082/7331 | `ss -ltnp \| grep 8082` y cerrá el proceso |
 | `ghidra: command not found` | El COPR no pone un wrapper en PATH | Usá `/usr/lib64/ghidra/ghidraRun` o `/usr/lib64/ghidra/support/analyzeHeadless` |
 | dnf avisa `checksum doesn't match` en un mirror | Mirror desincronizado | Reintentá; si persiste, cambiá de mirror |
-| `run.sh` queda en “Selecting a JDK” | Un repo de terceros (por ejemplo `ladybird`) pide importar una clave GPG y `dnf` espera una confirmación que el script ocultaba | Ya está corregido (`dnf info </dev/null`); si persiste, deshabilitá ese repo con `sudo dnf config-manager setopt <repo>.enabled=0` o importá su clave |
+| `run.py` queda en “Selecting a JDK” | Un repo de terceros (por ejemplo `ladybird`) pide importar una clave GPG y `dnf` espera una confirmación que el script ocultaba | Ya está corregido (`dnf info </dev/null`); si persiste, deshabilitá ese repo con `sudo dnf config-manager setopt <repo>.enabled=0` o importá su clave |
 | La GUI no abre | Falta una biblioteca del sistema | Ejecutá `/opt/OpenCode/ai.opencode` en una terminal y leé el error |
-| `github` no aparece en `/mcp` | Falta el token o no se volvió a correr `run.sh` | Creá `~/.config/recomp-guide/github.env` y volvé a correr `./run.sh` |
+| `github` no aparece en `/mcp` | Falta el token o no se volvió a correr `run.py` | Creá `~/.config/recomp-guide/github.env` y volvé a correr `./run.py` |
 | `github` falla con 401 | Token inválido, vencido o sin permisos | Generá otro token fine-grained y actualizá el env file |
 | El token dice “This token does not have access to any repositories” | Se generó sin elegir Repository access | Editá el token y seleccioná Public repositories (read-only), o Only select repositories con repos |
 
@@ -524,7 +554,7 @@ durante la instalación, en tu terminal; el agente nunca la ve.
   sudo. No forma parte de este flujo y no agrega privilegios sobre los que ya tiene tu usuario.
 - **Servicios de usuario, no del sistema.** Las unidades viven en `~/.config/systemd/user/`; no
   hay daemon root ni `sudo systemctl`.
-- **`run.sh` no guarda tu contraseña.** Solo llama a `sudo dnf` durante la instalación y no toca
+- **`run.py` no guarda tu contraseña.** Solo llama a `sudo dnf` durante la instalación y no toca
   `/etc/sudoers`.
 - **OpenCode sí puede todo lo que podés vos sin contraseña:** leer y escribir tu `$HOME`,
   ejecutar comandos y abrir conexiones. Por eso la VM es el límite real, no el prompt de sudo.
@@ -543,10 +573,10 @@ durante la instalación, en tu terminal; el agente nunca la ve.
 | Actualizar mcp-proxy | `uv tool upgrade mcp-proxy` |
 | Actualizar REA | `npm update -g rea-agents` |
 | Actualizar romdev | `npm-24 update -g romdevtools` |
-| Reparar todo | `./run.sh` |
-| Quitar los servicios | `./run.sh --uninstall` |
-| Quitar el token de GitHub | `./run.sh --token-reset` |
-| Actualizar GitHub MCP | Borrá `~/.local/bin/github-mcp-server` y volvé a correr `./run.sh` |
+| Reparar todo | `./run.py` |
+| Quitar los servicios | `./run.py --uninstall` |
+| Quitar el token de GitHub | `./run.py --token-reset` |
+| Actualizar GitHub MCP | Borrá `~/.local/bin/github-mcp-server` y volvé a correr `./run.py` |
 | Quitar GitHub MCP | Borrá el binario y el lanzador, quitá `github` de `opencode.json` y borrá `github.env` |
 
 Después de actualizar, reiniciá los servicios y recargá OpenCode:
@@ -649,11 +679,17 @@ npm-24 config set allow-scripts \
   romdevtools,@kmamal/sdl,native-gles,@scarf/scarf,native-dawn --location=user
 npm-24 install --global romdevtools
 
-# El instalador de run.sh ya crea este lanzador:
-cat > "$HOME/.local/bin/romdev-server" <<'EOF'
-#!/bin/sh
-exec /usr/bin/node-24 "$HOME/.npm-global/lib/node_modules/romdevtools/src/mcp/server.js" "$@"
-EOF
+# El instalador de run.py ya crea este lanzador:
+cat > "$HOME/.local/bin/romdev-server" <<'PY'
+#!/usr/bin/env python3
+import os
+import sys
+from pathlib import Path
+
+node = "/usr/bin/node-24"
+server = Path.home() / ".npm-global/lib/node_modules/romdevtools/src/mcp/server.js"
+os.execv(node, [node, str(server), *sys.argv[1:]])
+PY
 chmod +x "$HOME/.local/bin/romdev-server"
 
 systemctl --user restart recomp-romdev
@@ -718,11 +754,10 @@ curl -s http://127.0.0.1:7331/healthz
 
 ```bash
 # 1. Instalación automática (Workstation, todo nativo)
-curl -fsSL https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.sh -o run.sh
-chmod +x run.sh
-./run.sh
+curl -fsSL https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.py -o run.py
+python3 run.py
 
-# 2. Servicios (run.sh ya los deja habilitados)
+# 2. Servicios (run.py ya los deja habilitados)
 systemctl --user status recomp-mcp recomp-romdev
 # o a mano, en dos terminales:
 # ~/.local/bin/recomp-start-mcp

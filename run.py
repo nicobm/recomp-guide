@@ -1,0 +1,1672 @@
+#!/usr/bin/env python3
+"""recomp-guide installer (Fedora Workstation only).
+
+Installs OpenCode Desktop + Ghidra + REA + mcp-proxy + romdevtools natively.
+
+Repository: https://github.com/nicobm/recomp-guide
+License: MIT
+
+Usage:
+    ./run.py                  # install / repair everything
+    ./run.py --dry-run        # show what would be done
+    ./run.py --yes            # do not ask for confirmation
+    ./run.py --no-services    # do not install the systemd user services
+    ./run.py --with-cli       # also install the OpenCode terminal CLI
+"""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import hashlib
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import urllib.request
+import zipfile
+from pathlib import Path
+
+SCRIPT_VERSION = "3.0.0"
+REPO_URL = "https://github.com/nicobm/recomp-guide"
+RAW_RUN_URL = "https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.py"
+OPENCODE_DESKTOP_RPM = (
+    "https://opencode.ai/update/api/latest/desktop/opencode/"
+    "opencode-desktop-linux-x86_64.rpm"
+)
+OPENCODE_CLI_INSTALL = "https://opencode.ai/v2/install"
+GHIDRA_COPR = "davidgf/ghidra"
+GITHUB_MCP_REPO = "github/github-mcp-server"
+GITHUB_MCP_TOOLSETS = "repos,issues,pull_requests"
+NPM_ALLOW_SCRIPTS = "romdevtools,@kmamal/sdl,native-gles,@scarf/scarf,native-dawn"
+MCP_REA_URL = "http://127.0.0.1:8082/mcp"
+MCP_ROMDEV_URL = "http://127.0.0.1:7331/mcp"
+
+HOME = Path.home()
+BIN_DIR = HOME / ".local" / "bin"
+CACHE_DIR = HOME / ".cache" / "recomp-guide"
+CONFIG_DIR = HOME / ".config" / "recomp-guide"
+OPENCODE_CONFIG = HOME / ".config" / "opencode" / "opencode.json"
+NPM_GLOBAL = HOME / ".npm-global"
+
+# Filled in by main().
+ASSUME_YES = False
+CONFIRM_INSTALL = False
+DRY_RUN = False
+INSTALL_SERVICES = True
+UNINSTALL = False
+TOKEN_RESET = False
+INSTALL_GITHUB = True
+WITH_CLI = False
+MCP_VERIFY_FAILED = False
+ARCH = os.uname().machine
+GHIDRA_DIR = "/usr/lib64/ghidra"
+SUDO: list[str] = ["sudo"]
+LOG_FILE = CACHE_DIR / "install.log"
+
+_TTY = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+
+C_RESET = "\033[0m" if _TTY else ""
+C_BOLD = "\033[1m" if _TTY else ""
+C_DIM = "\033[2m" if _TTY else ""
+C_RED = "\033[1;31m" if _TTY else ""
+C_GREEN = "\033[1;32m" if _TTY else ""
+C_YELLOW = "\033[1;33m" if _TTY else ""
+C_CYAN = "\033[1;36m" if _TTY else ""
+
+
+# ---------------------------------------------------------------------------
+# Output helpers
+# ---------------------------------------------------------------------------
+
+
+class Tee:
+    """Send fd 1/2 to both the terminal and the install log."""
+
+    def __init__(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._path = path
+        self._saved = (os.dup(1), os.dup(2))
+        self._log = open(path, "ab", buffering=0)
+        read_fd, write_fd = os.pipe()
+        os.dup2(write_fd, 1)
+        os.dup2(write_fd, 2)
+        os.close(write_fd)
+        self._read_fd = read_fd
+        self._thread = threading.Thread(target=self._pump, daemon=True)
+        self._thread.start()
+
+    def _pump(self) -> None:
+        while True:
+            try:
+                chunk = os.read(self._read_fd, 65536)
+            except OSError:
+                break
+            if not chunk:
+                break
+            try:
+                os.write(self._saved[0], chunk)
+            except OSError:
+                pass
+            self._log.write(chunk)
+
+    def close(self) -> None:
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.flush()
+            except Exception:
+                pass
+        os.dup2(self._saved[0], 1)
+        os.dup2(self._saved[1], 2)
+        self._thread.join(timeout=5)
+        try:
+            os.close(self._read_fd)
+        except OSError:
+            pass
+        for fd in self._saved:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        self._log.close()
+
+
+def log(message: str) -> None:
+    print(f"{C_CYAN}==>{C_RESET} {message}", flush=True)
+
+
+def ok(message: str) -> None:
+    print(f"{C_GREEN}[ok]{C_RESET} {message}", flush=True)
+
+
+def warn(message: str) -> None:
+    print(f"{C_YELLOW}[!]{C_RESET} {message}", file=sys.stderr, flush=True)
+
+
+def err(message: str) -> None:
+    print(f"{C_RED}[error]{C_RESET} {message}", file=sys.stderr, flush=True)
+
+
+def die(message: str) -> None:
+    err(message)
+    raise SystemExit(1)
+
+
+def dim(message: str) -> None:
+    print(f"{C_DIM}{message}{C_RESET}", flush=True)
+
+
+def have(command: str) -> bool:
+    return shutil.which(command) is not None
+
+
+def print_bold(message: str) -> None:
+    print(f"{C_BOLD}{message}{C_RESET}", flush=True)
+
+
+# ---------------------------------------------------------------------------
+# Command helpers
+# ---------------------------------------------------------------------------
+
+
+def run(
+    command: list[object],
+    *,
+    sudo: bool = False,
+    check: bool = True,
+    capture: bool = False,
+    env: dict[str, str] | None = None,
+    input_text: str | None = None,
+) -> subprocess.CompletedProcess[str]:
+    argv = [str(part) for part in command]
+    if sudo:
+        argv = [*SUDO, *argv]
+    kwargs: dict[str, object] = {
+        "check": check,
+        "text": True,
+        "env": env,
+    }
+    if capture:
+        kwargs["stdout"] = subprocess.PIPE
+        kwargs["stderr"] = subprocess.PIPE
+    if input_text is not None:
+        kwargs["input"] = input_text
+    try:
+        return subprocess.run(argv, **kwargs)  # type: ignore[arg-type]
+    except FileNotFoundError:
+        die(f"Missing command: {argv[0]}")
+    except subprocess.CalledProcessError as exc:
+        raise SystemExit(exc.returncode)
+
+
+def confirm(question: str, default: str = "n") -> bool:
+    if ASSUME_YES:
+        return True
+    if not sys.stdin.isatty():
+        die("Non-interactive shell. Re-run with --yes.")
+    suffix = "[Y/n]" if default == "y" else "[y/N]"
+    try:
+        answer = input(f"{C_BOLD}{question}{C_RESET} {suffix} ").strip().lower()
+    except EOFError:
+        answer = ""
+    if default == "y":
+        return answer in ("", "y", "yes")
+    return answer in ("y", "yes")
+
+
+def read_os_release() -> dict[str, str]:
+    data: dict[str, str] = {}
+    try:
+        text = Path("/etc/os-release").read_text(encoding="utf-8")
+    except OSError:
+        return data
+    for line in text.splitlines():
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        data[key.strip()] = value.strip().strip('"').strip("'")
+    return data
+
+
+def pkg_available(package: str) -> bool:
+    """True if dnf can see the package.
+
+    stdin is /dev/null so dnf never waits for an invisible GPG-key prompt
+    (a third-party repo with a missing key can otherwise block the loop).
+    """
+    try:
+        result = subprocess.run(
+            ["dnf", "-q", "info", package],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    except OSError:
+        return False
+    return result.returncode == 0
+
+
+def ensure_path_line() -> None:
+    line = 'export PATH="$HOME/.npm-global/bin:$HOME/.local/bin:$PATH"'
+    rc = HOME / ".bashrc"
+    rc.touch(exist_ok=True)
+    try:
+        existing = rc.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        existing = []
+    if line not in existing:
+        with rc.open("a", encoding="utf-8") as handle:
+            handle.write(f"\n# recomp-guide\n{line}\n")
+        ok(f"PATH updated in {rc}")
+
+
+def write_file(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content.lstrip("\n"), encoding="utf-8")
+
+
+def write_executable(path: Path, content: str) -> None:
+    write_file(path, content)
+    path.chmod(0o755)
+
+
+def download(
+    url: str,
+    destination: Path,
+    *,
+    timeout: int = 180,
+    retries: int = 3,
+) -> None:
+    last_error: Exception | None = None
+    for attempt in range(1, retries + 1):
+        try:
+            request = urllib.request.Request(
+                url, headers={"User-Agent": f"recomp-guide/{SCRIPT_VERSION}"}
+            )
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                with destination.open("wb") as handle:
+                    shutil.copyfileobj(response, handle)
+            return
+        except Exception as exc:  # noqa: BLE001 - retry any network error
+            last_error = exc
+            if attempt < retries:
+                time.sleep(1)
+    raise RuntimeError(f"Could not download {url}: {last_error}")
+
+
+def fetch_json(url: str, *, timeout: int = 30) -> object:
+    request = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": f"recomp-guide/{SCRIPT_VERSION}",
+            "Accept": "application/vnd.github+json",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.load(response)
+
+
+# ---------------------------------------------------------------------------
+# OpenCode configuration
+# ---------------------------------------------------------------------------
+
+
+def read_token(path: Path) -> str:
+    try:
+        for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if line.startswith("GITHUB_PERSONAL_ACCESS_TOKEN="):
+                return line.split("=", 1)[1].strip()
+    except OSError:
+        pass
+    return ""
+
+
+def atomic_write_json(path: Path, data: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(
+        prefix=".opencode-", suffix=".json", dir=path.parent
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, indent=2, ensure_ascii=False)
+            handle.write("\n")
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def merge_opencode_config(config_path: Path) -> None:
+    """Merge rea/romdev into an OpenCode config without touching other keys."""
+    data: dict[str, object] = {}
+    if config_path.is_file():
+        try:
+            loaded = json.loads(config_path.read_text(encoding="utf-8"))
+            if not isinstance(loaded, dict):
+                raise ValueError("the root is not a JSON object")
+            data = loaded
+        except Exception as exc:  # noqa: BLE001 - keep going with a backup
+            backup = config_path.with_name(config_path.name + ".bak")
+            shutil.copy2(config_path, backup)
+            warn(f"invalid JSON, backup written to {backup} ({exc})")
+            data = {}
+
+    data.setdefault("$schema", "https://opencode.ai/config.json")
+
+    mcp = data.get("mcp")
+    if not isinstance(mcp, dict):
+        mcp = {}
+        data["mcp"] = mcp
+    servers = mcp.get("servers")
+    if not isinstance(servers, dict):
+        servers = {}
+        mcp["servers"] = servers
+
+    servers["rea"] = {
+        "type": "remote",
+        "url": MCP_REA_URL,
+        "oauth": False,
+    }
+    servers["romdev"] = {
+        "type": "remote",
+        "url": MCP_ROMDEV_URL,
+        "oauth": False,
+    }
+
+    github_launcher = BIN_DIR / "recomp-start-github"
+    github_env = CONFIG_DIR / "github.env"
+    github_ready = github_launcher.is_file() and bool(read_token(github_env))
+    if github_ready:
+        servers["github"] = {
+            "type": "local",
+            "command": [str(github_launcher)],
+            "enabled": True,
+        }
+
+    atomic_write_json(config_path, data)
+    print(f"updated {config_path}", flush=True)
+
+
+# ---------------------------------------------------------------------------
+# systemd user services
+# ---------------------------------------------------------------------------
+
+
+def npm_allow_scripts(npm_bin: str) -> None:
+    """npm 11 blocks lifecycle scripts unless they are allow-listed."""
+    try:
+        result = subprocess.run(
+            [npm_bin, "--version"], capture_output=True, text=True, check=False
+        )
+        major = int(result.stdout.strip().split(".")[0])
+    except (OSError, ValueError):
+        return
+    if major >= 11:
+        run(
+            [
+                npm_bin,
+                "config",
+                "set",
+                "allow-scripts",
+                NPM_ALLOW_SCRIPTS,
+                "--location=user",
+            ],
+            check=False,
+            capture=True,
+        )
+
+
+def write_service_units() -> None:
+    unit_dir = HOME / ".config" / "systemd" / "user"
+    unit_dir.mkdir(parents=True, exist_ok=True)
+
+    write_file(
+        unit_dir / "recomp-mcp.service",
+        """\
+[Unit]
+Description=REA MCP proxy (recomp-guide)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/recomp-start-mcp
+Restart=on-failure
+RestartSec=3
+Environment=PATH=%h/.local/bin:%h/.npm-global/bin:/usr/local/bin:/usr/bin:/bin
+
+[Install]
+WantedBy=default.target
+""",
+    )
+    write_file(
+        unit_dir / "recomp-romdev.service",
+        """\
+[Unit]
+Description=romdev MCP server (recomp-guide)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/recomp-start-romdev
+Restart=on-failure
+RestartSec=3
+Environment=PATH=%h/.local/bin:%h/.npm-global/bin:/usr/local/bin:/usr/bin:/bin
+
+[Install]
+WantedBy=default.target
+""",
+    )
+
+    ok(f"systemd user units written to {unit_dir}")
+    if not have("systemctl"):
+        return
+    run(["systemctl", "--user", "daemon-reload"], check=False)
+    enabled = run(
+        ["systemctl", "--user", "enable", "recomp-mcp.service", "recomp-romdev.service"],
+        check=False,
+        capture=True,
+    )
+    restarted = run(
+        ["systemctl", "--user", "restart", "recomp-mcp.service", "recomp-romdev.service"],
+        check=False,
+        capture=True,
+    )
+    if enabled.returncode == 0 and restarted.returncode == 0:
+        ok("services enabled (recomp-mcp, recomp-romdev)")
+    else:
+        warn("Could not enable the services automatically. Run:")
+        warn("  systemctl --user enable --now recomp-mcp.service recomp-romdev.service")
+
+
+def uninstall_services() -> None:
+    unit_dir = HOME / ".config" / "systemd" / "user"
+    units = ("recomp-mcp.service", "recomp-romdev.service")
+
+    if have("systemctl"):
+        run(
+            ["systemctl", "--user", "disable", "--now", *units],
+            check=False,
+            capture=True,
+        )
+
+    found = False
+    for unit in units:
+        path = unit_dir / unit
+        if path.is_file():
+            path.unlink()
+            ok(f"removed {unit}")
+            found = True
+        wants = unit_dir / "default.target.wants" / unit
+        try:
+            wants.unlink()
+        except OSError:
+            pass
+
+    if not found:
+        warn(f"No recomp-guide service units found in {unit_dir}")
+
+    if have("systemctl"):
+        run(
+            ["systemctl", "--user", "daemon-reload"], check=False, capture=True
+        )
+        run(["systemctl", "--user", "reset-failed"], check=False, capture=True)
+
+
+def reset_github_token() -> None:
+    env_file = CONFIG_DIR / "github.env"
+    config_path = OPENCODE_CONFIG
+
+    if env_file.is_file():
+        env_file.unlink()
+        ok(f"removed {env_file}")
+    else:
+        warn(f"No stored token at {env_file}")
+
+    if config_path.is_file():
+        try:
+            data = json.loads(config_path.read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001
+            warn(f"could not parse {config_path}: {exc}")
+        else:
+            servers = None
+            if isinstance(data, dict) and isinstance(data.get("mcp"), dict):
+                servers = data["mcp"].get("servers")
+            if not isinstance(servers, dict) or "github" not in servers:
+                print(f"github entry not present in {config_path}", flush=True)
+            else:
+                del servers["github"]
+                atomic_write_json(config_path, data)
+                print(f"removed github entry from {config_path}", flush=True)
+    else:
+        warn(f"No OpenCode config at {config_path}")
+
+    warn("Restart OpenCode (or run /reload) to drop the running GitHub MCP.")
+    warn("To set a new token, run ./run.py again.")
+    warn("This does not revoke the token on GitHub; delete it there if needed:")
+    warn("  https://github.com/settings/personal-access-tokens")
+
+
+# ---------------------------------------------------------------------------
+# recomp-doctor
+# ---------------------------------------------------------------------------
+
+DOCTOR_TEMPLATE = '''#!/usr/bin/env python3
+"""recomp-guide doctor: report the state of the MCP stack."""
+
+import json
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+HOME = Path.home()
+GHIDRA_DIR = __GHIDRA_DIR__
+
+
+def version(*argv):
+    try:
+        result = subprocess.run(
+            argv, capture_output=True, text=True, timeout=10, check=False
+        )
+    except Exception:
+        return "missing"
+    lines = (result.stdout or result.stderr).strip().splitlines()
+    if result.returncode != 0 or not lines:
+        return "missing"
+    return lines[0]
+
+
+def active(unit):
+    try:
+        result = subprocess.run(
+            ["systemctl", "--user", "is-active", unit],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except Exception:
+        return "missing"
+    return (result.stdout or result.stderr).strip() or "missing"
+
+
+def listeners():
+    try:
+        result = subprocess.run(
+            ["ss", "-ltnp"], capture_output=True, text=True, timeout=10, check=False
+        )
+    except Exception:
+        return "(no listeners)"
+    lines = [
+        line
+        for line in result.stdout.splitlines()
+        if ":8082" in line or ":7331" in line
+    ]
+    return "\\n  ".join(lines) if lines else "(no listeners)"
+
+
+def body(url, data=None):
+    headers = {"Accept": "application/json, text/event-stream"}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(url, data=data, headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return response.read().decode("utf-8", "replace").strip()
+    except Exception:
+        return ""
+
+
+def probe_mcp(url):
+    data = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "recomp-doctor", "version": "1"},
+            },
+        }
+    ).encode("utf-8")
+    return "ok" if body(url, data) else "not running"
+
+
+def main():
+    print("recomp-guide doctor · Fedora Workstation")
+    print("  Ghidra: %s" % GHIDRA_DIR)
+    print()
+    print("-- services --")
+    print("  recomp-mcp:    %s" % active("recomp-mcp.service"))
+    print("  recomp-romdev: %s" % active("recomp-romdev.service"))
+    print()
+    print("-- ports --")
+    print("  %s" % listeners())
+    print()
+    print("-- tools --")
+    print("  node:         %s" % version("node", "--version"))
+    print("  npm:          %s" % version("npm", "--version"))
+    print("  node-24:      %s" % version("/usr/bin/node-24", "--version"))
+    java = version("java", "-version")
+    print("  java:         %s" % java)
+    print("  uv:           %s" % version("uv", "--version"))
+    gui = (
+        "ready (/opt/OpenCode/ai.opencode)"
+        if (Path("/opt/OpenCode/ai.opencode").is_file()
+            and Path("/opt/OpenCode/ai.opencode").stat().st_mode & 0o111)
+        else "missing"
+    )
+    print("  opencode GUI: %s" % gui)
+    opencode = version("opencode", "--version")
+    if opencode != "missing":
+        print("  opencode CLI: %s" % opencode)
+    print("  rea:          %s" % version(str(HOME / ".npm-global/bin/rea"), "--version"))
+    print("  mcp-proxy:    %s" % version(str(HOME / ".local/bin/mcp-proxy"), "--version"))
+    romdev = HOME / ".local/bin/romdev-server"
+    print("  romdev:       %s" % ("ready" if romdev.is_file() else "missing"))
+    github = HOME / ".local/bin/github-mcp-server"
+    print("  github-mcp:   %s" % ("ready" if github.is_file() else "missing"))
+    env_file = HOME / ".config/recomp-guide/github.env"
+    configured = False
+    try:
+        for line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if line.startswith("GITHUB_PERSONAL_ACCESS_TOKEN=") and line.split("=", 1)[1].strip():
+                configured = True
+                break
+    except OSError:
+        pass
+    print("  github tok:   %s" % ("configured" if configured else "missing"))
+    print()
+    print("-- HTTP --")
+    print("  rea  /mcp:  %s" % probe_mcp("http://127.0.0.1:8082/mcp"))
+    health = body("http://127.0.0.1:7331/healthz") or "not running"
+    print("  romdev health: %s" % health)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+'''
+
+
+def write_doctor() -> None:
+    write_executable(
+        BIN_DIR / "recomp-doctor",
+        DOCTOR_TEMPLATE.replace("__GHIDRA_DIR__", repr(GHIDRA_DIR)),
+    )
+
+
+def write_github_launcher() -> None:
+    write_executable(
+        BIN_DIR / "recomp-start-github",
+        """\
+#!/usr/bin/env python3
+# Start the GitHub MCP server (read-only) with the stored token.
+
+import os
+import sys
+from pathlib import Path
+
+HOME = Path.home()
+env_file = HOME / ".config" / "recomp-guide" / "github.env"
+token = ""
+if env_file.is_file():
+    for line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+        if line.startswith("GITHUB_PERSONAL_ACCESS_TOKEN="):
+            token = line.split("=", 1)[1].strip()
+            break
+if not token:
+    print(
+        "recomp-start-github: missing GITHUB_PERSONAL_ACCESS_TOKEN in %s" % env_file,
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
+os.environ["GITHUB_PERSONAL_ACCESS_TOKEN"] = token
+server = HOME / ".local" / "bin" / "github-mcp-server"
+os.execv(
+    str(server),
+    [str(server), "stdio", "--read-only", "--toolsets", "repos,issues,pull_requests"],
+)
+""",
+    )
+
+
+def write_romdev_server(node24: str) -> None:
+    write_executable(
+        BIN_DIR / "romdev-server",
+        f"""\
+#!/usr/bin/env python3
+# Start the romdev MCP server with Node 24.
+
+import os
+import sys
+from pathlib import Path
+
+NODE = {node24!r}
+SERVER = Path.home() / ".npm-global" / "lib" / "node_modules" / "romdevtools" / "src" / "mcp" / "server.js"
+os.execv(NODE, [NODE, str(SERVER), *sys.argv[1:]])
+""",
+    )
+
+
+def write_service_launchers() -> None:
+    write_executable(
+        BIN_DIR / "recomp-start-mcp",
+        f"""\
+#!/usr/bin/env python3
+# Start the REA MCP proxy on 127.0.0.1:8082.
+
+import os
+import shutil
+from pathlib import Path
+
+HOME = Path.home()
+GHIDRA_DIR = {GHIDRA_DIR!r}
+
+java = shutil.which("java")
+if java:
+    java_home = Path(java).resolve().parent.parent
+    os.environ["JAVA_HOME"] = str(java_home)
+
+proxy = HOME / ".local" / "bin" / "mcp-proxy"
+rea = HOME / ".npm-global" / "bin" / "rea"
+os.execv(
+    str(proxy),
+    [
+        str(proxy),
+        "--stateless",
+        "--port",
+        "8082",
+        "--host",
+        "127.0.0.1",
+        "--pass-environment",
+        "-e",
+        "GHIDRA_INSTALL_DIR",
+        GHIDRA_DIR,
+        "-e",
+        "REA_ANALYSIS_PROVIDER",
+        "ghidra",
+        "--",
+        str(rea),
+        "mcp",
+    ],
+)
+""",
+    )
+    write_executable(
+        BIN_DIR / "recomp-start-romdev",
+        """\
+#!/usr/bin/env python3
+# Start the romdev MCP server.
+
+import os
+import sys
+from pathlib import Path
+
+server = Path.home() / ".local" / "bin" / "romdev-server"
+os.execv(str(server), [str(server), *sys.argv[1:]])
+""",
+    )
+
+
+# ---------------------------------------------------------------------------
+# MCP smoke test
+# ---------------------------------------------------------------------------
+
+
+def mcp_probe(url: str, timeout: int = 5) -> bool:
+    payload = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "recomp-guide", "version": "1"},
+            },
+        }
+    ).encode("utf-8")
+    request = urllib.request.Request(
+        url,
+        data=payload,
+        headers={
+            "Accept": "application/json, text/event-stream",
+            "Content-Type": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return 200 <= response.status < 300
+    except Exception:  # noqa: BLE001 - any failure means "not ready"
+        return False
+
+
+def wait_for_mcp(url: str, timeout: int = 30) -> bool:
+    for _ in range(timeout):
+        if mcp_probe(url):
+            return True
+        time.sleep(1)
+    return False
+
+
+def port_open(port: int) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def verify_mcp_stack() -> None:
+    global MCP_VERIFY_FAILED
+
+    names = ("rea", "romdev")
+    urls = (MCP_REA_URL, MCP_ROMDEV_URL)
+    ports = (8082, 7331)
+    launchers = (BIN_DIR / "recomp-start-mcp", BIN_DIR / "recomp-start-romdev")
+
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    log("Verifying the MCP servers")
+    failed = 0
+
+    if INSTALL_SERVICES:
+        for name, url in zip(names, urls):
+            if wait_for_mcp(url, 30):
+                ok(f"{name} answers on {url}")
+            else:
+                warn(f"{name} did not answer (unit recomp-{name}.service)")
+                warn(f"  journalctl --user -u recomp-{name}.service -n 40")
+                failed = 1
+    else:
+        processes: dict[str, tuple[subprocess.Popen[bytes], object, str]] = {}
+        for name, url, port, launcher in zip(names, urls, ports, launchers):
+            if mcp_probe(url):
+                ok(f"{name} answers on {url}")
+                continue
+            if port_open(port):
+                warn(f"{name} is listening on {port} but did not answer the MCP probe")
+                failed = 1
+                continue
+            smoke_log = CACHE_DIR / f"smoke-{name}.log"
+            handle = smoke_log.open("wb")
+            processes[name] = (
+                subprocess.Popen(
+                    [str(launcher)], stdout=handle, stderr=subprocess.STDOUT
+                ),
+                handle,
+                url,
+            )
+
+        for name, (process, handle, url) in processes.items():
+            try:
+                if wait_for_mcp(url, 25):
+                    ok(f"{name} answers on {url} (smoke test)")
+                else:
+                    warn(f"{name} did not answer; log: {CACHE_DIR}/smoke-{name}.log")
+                    failed = 1
+            finally:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+                handle.close()
+
+    MCP_VERIFY_FAILED = bool(failed)
+
+
+# ---------------------------------------------------------------------------
+# Workstation install
+# ---------------------------------------------------------------------------
+
+
+def install_ghidra_tarball() -> None:
+    log("Falling back to the official Ghidra release")
+
+    try:
+        release = fetch_json(
+            "https://api.github.com/repos/NationalSecurityAgency/ghidra/releases/latest"
+        )
+        assets = release.get("assets", []) if isinstance(release, dict) else []
+        url = ""
+        for asset in assets:
+            name = str(asset.get("name", ""))
+            if (
+                name.startswith("ghidra_")
+                and "_PUBLIC" in name
+                and name.endswith(".zip")
+            ):
+                url = str(asset.get("browser_download_url", ""))
+                break
+    except Exception:  # noqa: BLE001
+        url = ""
+
+    if not url:
+        die("Could not find a Ghidra release ZIP. Install Ghidra manually and re-run.")
+
+    with tempfile.TemporaryDirectory(prefix="recomp-ghidra-") as tmp_name:
+        tmp = Path(tmp_name)
+        archive_path = tmp / "ghidra.zip"
+        log(f"Downloading {url}")
+        download(url, archive_path)
+        with zipfile.ZipFile(archive_path) as archive:
+            archive.extractall(tmp)
+        extracted = next(
+            (
+                item
+                for item in tmp.iterdir()
+                if item.is_dir() and item.name.startswith("ghidra_")
+            ),
+            None,
+        )
+        if extracted is None:
+            die("The Ghidra ZIP did not contain the expected directory.")
+
+        run(["rm", "-rf", "/opt/ghidra"], sudo=True)
+        run(["mv", str(extracted), "/opt/ghidra"], sudo=True)
+        run(["ln", "-sf", "/opt/ghidra/ghidraRun", "/usr/local/bin/ghidra"], sudo=True)
+        run(
+            [
+                "ln",
+                "-sf",
+                "/opt/ghidra/support/analyzeHeadless",
+                "/usr/local/bin/ghidra-analyzeHeadless",
+            ],
+            sudo=True,
+        )
+        run(
+            ["chmod", "+x", "/opt/ghidra/ghidraRun",
+             "/opt/ghidra/support/analyzeHeadless"],
+            sudo=True,
+        )
+    ok("Ghidra installed in /opt/ghidra")
+
+
+def github_token_help() -> None:
+    text = f"""
+GitHub MCP token (fine-grained, read-only):
+  1. Open https://github.com/settings/personal-access-tokens/new
+  2. Name: recomp-guide-mcp    Expiration: 90 days
+  3. Repository access (you MUST pick one; empty = no access):
+     - Public repositories (read-only): enough for public repos. GitHub hides
+       the repository permissions because public read-only access is implicit.
+     - All repositories, or Only select repositories: after selecting it,
+       click "+ Add permissions" and add:
+  {C_YELLOW}{C_BOLD}      Contents, Issues, Pull requests{C_RESET}
+       Set them to Read-only. Metadata is added automatically; you do not
+       need to select it. "All repositories" also covers your private repos
+       (read-only); "Only select" limits it.
+  4. Generate the token (github_pat_...) and paste it below.
+     Classic tokens also work, but they include write access.
+
+"""
+    print(text, file=sys.stderr, end="", flush=True)
+
+
+def setup_github_mcp() -> None:
+    global INSTALL_GITHUB
+
+    if not INSTALL_GITHUB:
+        return
+
+    binary = BIN_DIR / "github-mcp-server"
+    env_file = CONFIG_DIR / "github.env"
+
+    log("Installing the GitHub MCP server")
+    BIN_DIR.mkdir(parents=True, exist_ok=True)
+
+    suffix = {"x86_64": "Linux_x86_64", "aarch64": "Linux_arm64"}.get(ARCH)
+    if suffix is None:
+        warn(f"GitHub MCP: unsupported architecture {ARCH}; skipping")
+        return
+
+    if binary.is_file() and os.access(binary, os.X_OK):
+        ok("github-mcp-server already installed")
+    else:
+        try:
+            release = fetch_json(
+                f"https://api.github.com/repos/{GITHUB_MCP_REPO}/releases/latest"
+            )
+            tag = (
+                str(release.get("tag_name", "")).strip()
+                if isinstance(release, dict)
+                else ""
+            )
+        except Exception:  # noqa: BLE001
+            warn("Could not resolve the latest github-mcp-server release; skipping")
+            return
+
+        if not tag:
+            warn("Empty github-mcp-server release tag; skipping")
+            return
+
+        version = tag.removeprefix("v")
+        asset = f"github-mcp-server_{suffix}.tar.gz"
+        checksums = f"github-mcp-server_{version}_checksums.txt"
+        base = f"https://github.com/{GITHUB_MCP_REPO}/releases/download/{tag}"
+
+        with tempfile.TemporaryDirectory(prefix="recomp-github-") as tmp_name:
+            tmp = Path(tmp_name)
+            asset_path = tmp / asset
+            checksums_path = tmp / checksums
+            try:
+                download(f"{base}/{asset}", asset_path, timeout=180)
+                download(f"{base}/{checksums}", checksums_path, timeout=60)
+            except Exception:  # noqa: BLE001
+                warn(f"Could not download github-mcp-server {tag}; skipping")
+                return
+
+            expected = ""
+            for line in checksums_path.read_text(
+                encoding="utf-8", errors="ignore"
+            ).splitlines():
+                parts = line.split()
+                if len(parts) >= 2 and parts[1].lstrip("*") == asset:
+                    expected = parts[0]
+                    break
+
+            digest = hashlib.sha256()
+            with asset_path.open("rb") as handle:
+                for chunk in iter(lambda: handle.read(1 << 20), b""):
+                    digest.update(chunk)
+            actual = digest.hexdigest()
+
+            if not expected or expected != actual:
+                warn(f"Checksum verification failed for {asset}; skipping")
+                return
+
+            try:
+                with tarfile.open(asset_path, "r:gz") as archive:
+                    member = archive.getmember("github-mcp-server")
+                    source = archive.extractfile(member)
+                    if source is None:
+                        raise ValueError("missing member")
+                    extracted = tmp / "github-mcp-server"
+                    with source, extracted.open("wb") as target:
+                        shutil.copyfileobj(source, target)
+                extracted.chmod(0o755)
+                shutil.move(str(extracted), binary)
+            except Exception:  # noqa: BLE001
+                warn("Could not install github-mcp-server; skipping")
+                return
+
+        ok(f"github-mcp-server {tag} installed at {binary}")
+
+    check = run([str(binary), "--version"], check=False, capture=True)
+    if check.returncode != 0:
+        warn(f"github-mcp-server does not run; check {binary}")
+
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        CONFIG_DIR.chmod(0o700)
+    except OSError:
+        pass
+
+    token = os.environ.get("GITHUB_PERSONAL_ACCESS_TOKEN", "").strip()
+    if not token and env_file.is_file() and env_file.stat().st_size:
+        token = read_token(env_file)
+    if not token and sys.stdin.isatty():
+        github_token_help()
+        print(
+            "Input is hidden: paste the token with Ctrl+Shift+V and press Enter.",
+            file=sys.stderr,
+            flush=True,
+        )
+        print("Nothing will appear while pasting.\n", file=sys.stderr, flush=True)
+        try:
+            token = getpass.getpass("GitHub token (hidden, Enter to skip): ").strip()
+        except (EOFError, KeyboardInterrupt):
+            token = ""
+        print("", file=sys.stderr, flush=True)
+        if token:
+            print(
+                f"[ok] Token captured: {len(token)} characters (hidden).",
+                file=sys.stderr,
+                flush=True,
+            )
+
+    if token:
+        if token.startswith("github_pat_"):
+            ok("Fine-grained token detected")
+        elif token.startswith("ghp_"):
+            warn(
+                "Classic token detected: it includes write access; "
+                "prefer a fine-grained read-only token."
+            )
+        fd = os.open(
+            env_file,
+            os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+            0o600,
+        )
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(f"GITHUB_PERSONAL_ACCESS_TOKEN={token}\n")
+        env_file.chmod(0o600)
+        ok(f"GitHub token stored in {env_file}")
+    else:
+        warn("No GitHub token configured; github MCP will not be added to OpenCode.")
+        warn(
+            "  Fine-grained, read-only: Contents, Issues, Pull requests "
+            "(Metadata is automatic)."
+        )
+        warn("  https://github.com/settings/personal-access-tokens/new")
+        warn(f"  Then re-run ./run.py, or write {env_file} and chmod 600.")
+    del token
+
+    write_github_launcher()
+    ok("Launcher: recomp-start-github (read-only)")
+
+
+def install_workstation() -> None:
+    global GHIDRA_DIR
+
+    log("Installing base packages")
+    run(
+        [
+            "dnf",
+            "install",
+            "-y",
+            "--setopt=install_weak_deps=False",
+            "dnf-plugins-core",
+            "git",
+            "curl",
+            "tar",
+            "unzip",
+            "procps-ng",
+            "python3",
+            "uv",
+            "nodejs",
+            "npm",
+            "mesa-libEGL",
+            "mesa-libGLES",
+        ],
+        sudo=True,
+    )
+
+    log("Selecting a JDK")
+    java_pkg = ""
+    for candidate in (
+        "java-25-openjdk-devel",
+        "java-21-openjdk-devel",
+        "java-latest-openjdk-devel",
+    ):
+        if pkg_available(candidate):
+            java_pkg = candidate
+            break
+    if java_pkg:
+        run(
+            [
+                "dnf",
+                "install",
+                "-y",
+                "--setopt=install_weak_deps=False",
+                java_pkg,
+            ],
+            sudo=True,
+        )
+        ok(f"JDK installed: {java_pkg}")
+    else:
+        warn("No JDK package found. Ghidra needs Java 21+.")
+
+    log("Installing Node.js 24 packages when available")
+    if pkg_available("nodejs24"):
+        run(
+            [
+                "dnf",
+                "install",
+                "-y",
+                "--setopt=install_weak_deps=False",
+                "nodejs24",
+                "nodejs24-npm",
+            ],
+            sudo=True,
+        )
+    else:
+        warn(
+            "nodejs24 is not available in this Fedora release; "
+            "romdevtools needs Node 24."
+        )
+
+    log(f"Installing Ghidra from COPR {GHIDRA_COPR}")
+    if (
+        Path("/usr/lib64/ghidra/support/analyzeHeadless").is_file()
+        or have("ghidra-analyzeHeadless")
+    ):
+        ok("Ghidra is already installed")
+    else:
+        enabled = run(
+            ["dnf", "copr", "enable", "-y", GHIDRA_COPR],
+            sudo=True,
+            check=False,
+        )
+        installed = False
+        if enabled.returncode == 0:
+            installed = (
+                run(["dnf", "install", "-y", "ghidra"], sudo=True, check=False).returncode
+                == 0
+            )
+        if installed:
+            ok("Ghidra installed from COPR")
+        else:
+            warn("COPR installation failed; trying the official Ghidra ZIP")
+            install_ghidra_tarball()
+
+    if Path("/usr/lib64/ghidra/support/analyzeHeadless").is_file():
+        GHIDRA_DIR = "/usr/lib64/ghidra"
+    elif Path("/usr/local/bin/ghidra-analyzeHeadless").is_file():
+        GHIDRA_DIR = "/opt/ghidra"
+    elif Path("/opt/ghidra/support/analyzeHeadless").is_file():
+        GHIDRA_DIR = "/opt/ghidra"
+    else:
+        GHIDRA_DIR = "/usr/lib64/ghidra"
+        warn(f"Could not verify the Ghidra path; assuming {GHIDRA_DIR}")
+    ok(f"Ghidra directory: {GHIDRA_DIR}")
+
+    log("Installing the OpenCode desktop GUI (native RPM)")
+    if Path("/opt/OpenCode/ai.opencode").is_file():
+        ok("OpenCode desktop is already installed")
+    else:
+        run(["dnf", "install", "-y", OPENCODE_DESKTOP_RPM], sudo=True)
+        ok("OpenCode desktop installed at /opt/OpenCode/ai.opencode")
+
+    if WITH_CLI:
+        log("Installing the OpenCode terminal CLI")
+        if have("opencode") or Path("~/.opencode/bin/opencode").expanduser().is_file():
+            ok("OpenCode CLI is already installed")
+        else:
+            request = urllib.request.Request(
+                OPENCODE_CLI_INSTALL,
+                headers={"User-Agent": f"recomp-guide/{SCRIPT_VERSION}"},
+            )
+            with urllib.request.urlopen(request, timeout=60) as response:
+                script = response.read().decode("utf-8", "replace")
+            run(["bash"], input_text=script)
+            ok("OpenCode CLI installed")
+    ensure_path_line()
+
+    log("Installing mcp-proxy")
+    tools = run(["uv", "tool", "list"], check=False, capture=True).stdout or ""
+    if any(line.startswith("mcp-proxy") for line in tools.splitlines()):
+        if run(["uv", "tool", "upgrade", "mcp-proxy"], check=False).returncode != 0:
+            warn("mcp-proxy upgrade failed")
+    else:
+        if run(["uv", "tool", "install", "mcp-proxy"], check=False).returncode != 0:
+            warn(
+                "mcp-proxy installation failed; "
+                "retry when the network is back"
+            )
+
+    log("Installing REA")
+    run(["npm", "config", "set", "prefix", str(NPM_GLOBAL)], check=False)
+    if run(["npm", "install", "--global", "rea-agents"], check=False).returncode != 0:
+        warn("npm install rea-agents failed; keeping the existing installation")
+
+    rea_bin = NPM_GLOBAL / "bin" / "rea"
+    if rea_bin.is_file():
+        log("Installing the REA agent skill")
+        if (
+            run(
+                [str(rea_bin), "setup", "--yes", "--skill-client", "opencode"],
+                check=False,
+            ).returncode
+            != 0
+        ):
+            warn(
+                "Could not install the REA skill; run: "
+                "rea setup --yes --skill-client opencode"
+            )
+
+    log("Installing romdevtools")
+    node24 = ""
+    if have("npm-24"):
+        npm_allow_scripts("npm-24")
+        run(["npm-24", "config", "set", "prefix", str(NPM_GLOBAL)], check=False)
+        if run(["npm-24", "install", "--global", "romdevtools"], check=False).returncode != 0:
+            warn("npm install romdevtools failed; keeping the existing installation")
+        node24 = "/usr/bin/node-24"
+    elif have("node") and node_major("node") >= 24:
+        npm_allow_scripts("npm")
+        run(["npm", "config", "set", "prefix", str(NPM_GLOBAL)], check=False)
+        if run(["npm", "install", "--global", "romdevtools"], check=False).returncode != 0:
+            warn("npm install romdevtools failed; keeping the existing installation")
+        node24 = shutil.which("node") or ""
+    else:
+        warn("Node 24 is required for romdevtools and was not found.")
+
+    server_js = (
+        NPM_GLOBAL / "lib" / "node_modules" / "romdevtools" / "src" / "mcp" / "server.js"
+    )
+    if node24 and server_js.is_file():
+        write_romdev_server(node24)
+        ok(f"romdev-server launcher created with {node24}")
+    else:
+        warn("romdev-server launcher not created: romdevtools is missing")
+
+    setup_github_mcp()
+
+    log("Writing OpenCode configuration")
+    merge_opencode_config(OPENCODE_CONFIG)
+    ok(f"OpenCode config: {OPENCODE_CONFIG}")
+
+    log("Writing launchers")
+    write_service_launchers()
+    ok("Launchers: recomp-start-mcp, recomp-start-romdev, recomp-doctor")
+
+    write_doctor()
+
+    if INSTALL_SERVICES:
+        write_service_units()
+
+    log("Running rea doctor (informational)")
+    if rea_bin.is_file():
+        env = dict(os.environ)
+        env["GHIDRA_INSTALL_DIR"] = GHIDRA_DIR
+        if (
+            run(
+                [str(rea_bin), "doctor", "--provider", "ghidra"],
+                check=False,
+                env=env,
+            ).returncode
+            != 0
+        ):
+            warn("rea doctor reported a problem")
+
+    verify_mcp_stack()
+
+
+def node_major(binary: str) -> int:
+    try:
+        result = subprocess.run(
+            [binary, "-p", "process.versions.node.split('.')[0]"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return int(result.stdout.strip())
+    except (OSError, ValueError):
+        return 0
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="./run.py",
+        description=(
+            "Installs OpenCode Desktop and the Ghidra/REA, romdev and GitHub MCP "
+            "servers on Fedora Workstation."
+        ),
+        epilog=f"Repository: {REPO_URL}",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "-y", "--yes", action="store_true", help="skip the uninstall confirmation"
+    )
+    parser.add_argument(
+        "--confirm",
+        action="store_true",
+        help="ask before installing (default: no prompt)",
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true", help="print the plan and exit"
+    )
+    parser.add_argument(
+        "--uninstall",
+        action="store_true",
+        help="stop and remove the systemd user services only",
+    )
+    parser.add_argument(
+        "--token-reset",
+        action="store_true",
+        help="remove the stored GitHub token and its OpenCode entry",
+    )
+    parser.add_argument(
+        "--no-services",
+        action="store_true",
+        help="do not install the systemd user services",
+    )
+    parser.add_argument(
+        "--no-github",
+        action="store_true",
+        help="do not install the GitHub MCP server",
+    )
+    parser.add_argument(
+        "--with-cli",
+        action="store_true",
+        help="also install the OpenCode terminal CLI",
+    )
+    parser.add_argument(
+        "--version", action="version", version=f"recomp-guide {SCRIPT_VERSION}"
+    )
+    return parser.parse_args(argv)
+
+
+def say_common(os_release: dict[str, str]) -> None:
+    print()
+    print_bold(f"recomp-guide v{SCRIPT_VERSION}")
+    print(f"  Edition:   {C_GREEN}workstation{C_RESET}")
+    print(
+        f"  Fedora:    {os_release.get('VERSION_ID', 'unknown')} "
+        f"({os_release.get('PRETTY_NAME', 'Fedora')})"
+    )
+    print(f"  Arch:      {ARCH}")
+    print(f"  Log file:  {LOG_FILE}")
+    print()
+
+
+def dry_run_plan() -> None:
+    print("Plan for Fedora Workstation:")
+    print(
+        "  1. Install dnf-plugins-core, git, curl, tar, unzip, procps-ng, "
+        "python3, uv,\n     nodejs, npm, mesa-libEGL and mesa-libGLES "
+        "(without weak dependencies)."
+    )
+    print("  2. Install a JDK (25, 21 or latest).")
+    print("  3. Install nodejs24 + nodejs24-npm.")
+    print(
+        f"  4. Enable COPR {GHIDRA_COPR}, install ghidra "
+        "(fallback: official ZIP in /opt/ghidra)."
+    )
+    print(f"  5. Install the OpenCode desktop GUI (RPM): {OPENCODE_DESKTOP_RPM}")
+    print(
+        "  6. "
+        + (
+            "Also install the OpenCode terminal CLI."
+            if WITH_CLI
+            else "Skip the terminal CLI (use --with-cli to add it)."
+        )
+    )
+    print(
+        "  7. Install mcp-proxy (uv), rea-agents + the REA skill, "
+        "romdevtools (npm-24)."
+    )
+    print("  8. Create ~/.local/bin/romdev-server.")
+    print(
+        "  9. "
+        + (
+            "Install the GitHub MCP server (read-only, token in a 600 file)."
+            if INSTALL_GITHUB
+            else "Skip the GitHub MCP server (--no-github)."
+        )
+    )
+    print(" 10. Write ~/.config/opencode/opencode.json.")
+    print(
+        " 11. Create ~/.local/bin/recomp-start-mcp, recomp-start-romdev, "
+        "recomp-start-github and recomp-doctor."
+    )
+    print(
+        " 12. "
+        + (
+            "Install and start the systemd user services."
+            if INSTALL_SERVICES
+            else "Skip the systemd user services (--no-services)."
+        )
+    )
+    print(" 13. Smoke-test both MCP endpoints.")
+
+
+def main(argv: list[str] | None = None) -> int:
+    global ASSUME_YES, CONFIRM_INSTALL, DRY_RUN, INSTALL_SERVICES
+    global UNINSTALL, TOKEN_RESET, INSTALL_GITHUB, WITH_CLI, ARCH, LOG_FILE
+    global OPENCODE_DESKTOP_RPM
+
+    args = parse_args(argv)
+    ASSUME_YES = args.yes
+    CONFIRM_INSTALL = args.confirm
+    DRY_RUN = args.dry_run
+    INSTALL_SERVICES = not args.no_services
+    UNINSTALL = args.uninstall
+    TOKEN_RESET = args.token_reset
+    INSTALL_GITHUB = not args.no_github
+    WITH_CLI = args.with_cli
+
+    # ------------------------------------------------------------------
+    # Basic environment
+    # ------------------------------------------------------------------
+    os_release = read_os_release()
+    if not Path("/etc/os-release").is_file():
+        die("Cannot read /etc/os-release")
+    if os_release.get("ID") != "fedora":
+        die(
+            "This installer only supports Fedora "
+            f"(found: {os_release.get('ID', 'unknown')})."
+        )
+    if Path("/run/ostree-booted").exists():
+        die("This installer requires Fedora Workstation with native dnf packages.")
+    if not have("dnf"):
+        die("dnf is missing. This installer targets Fedora Workstation.")
+
+    ARCH = os.uname().machine
+    if ARCH == "aarch64":
+        OPENCODE_DESKTOP_RPM = (
+            "https://opencode.ai/update/api/latest/desktop/opencode/"
+            "opencode-desktop-linux-arm64.rpm"
+        )
+    elif ARCH != "x86_64":
+        warn(f"Untested architecture: {ARCH}. Continuing anyway.")
+
+    if os.geteuid() == 0:
+        die("Run this script as your normal user, not as root. It calls sudo when needed.")
+
+    # ------------------------------------------------------------------
+    # Logging
+    # ------------------------------------------------------------------
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    LOG_FILE = CACHE_DIR / time.strftime("install-%Y%m%d-%H%M%S.log")
+    tee = Tee(LOG_FILE)
+    try:
+        return _main(os_release)
+    except KeyboardInterrupt:
+        print()
+        warn("Cancelled.")
+        return 130
+    except Exception as exc:  # noqa: BLE001 - report failures without a traceback
+        err(str(exc))
+        warn(f"Full log: {LOG_FILE}")
+        return 1
+    finally:
+        tee.close()
+
+
+def _main(os_release: dict[str, str]) -> int:
+    say_common(os_release)
+    print(f"  Repo:      {REPO_URL}\n", flush=True)
+
+    if UNINSTALL:
+        if DRY_RUN:
+            log("Uninstall plan (services only)")
+            for unit in ("recomp-mcp.service", "recomp-romdev.service"):
+                path = HOME / ".config" / "systemd" / "user" / unit
+                if path.is_file():
+                    print(f"  remove {unit}")
+                else:
+                    print(f"  missing {unit}")
+            print()
+            dim("Dry run: nothing was changed.")
+            return 0
+        if not confirm("Stop and remove the recomp-guide user services?"):
+            log("Cancelled.")
+            return 0
+        uninstall_services()
+        return 0
+
+    if TOKEN_RESET:
+        if DRY_RUN:
+            log("Token reset plan")
+            env_file = CONFIG_DIR / "github.env"
+            if env_file.is_file():
+                print(f"  remove {env_file}")
+            else:
+                print(f"  missing {env_file}")
+            print(f"  remove github entry from {OPENCODE_CONFIG}")
+            print()
+            dim("Dry run: nothing was changed.")
+            return 0
+        if not confirm("Remove the stored GitHub token and its OpenCode entry?"):
+            log("Cancelled.")
+            return 0
+        reset_github_token()
+        return 0
+
+    if DRY_RUN:
+        dry_run_plan()
+        print()
+        dim("Dry run: nothing was changed.")
+        return 0
+
+    if CONFIRM_INSTALL:
+        if not confirm("Install and configure the Fedora Workstation environment?", "y"):
+            log("Cancelled.")
+            return 0
+
+    install_workstation()
+
+    print()
+    if not MCP_VERIFY_FAILED:
+        ok("Done. The MCP servers answered the smoke test.")
+    else:
+        warn("Done, but at least one MCP server did not answer the smoke test.")
+    print()
+    print_bold("Next steps")
+    print("  1. Check the MCP services (the installer leaves them running):")
+    print("       systemctl --user status recomp-mcp recomp-romdev")
+    print("       # or in two terminals:")
+    print("       ~/.local/bin/recomp-start-mcp")
+    print("       ~/.local/bin/recomp-start-romdev")
+    print()
+    print("  2. Check the environment:")
+    print("       ~/.local/bin/recomp-doctor")
+    print()
+    print("  3. Open the OpenCode desktop app (menu → OpenCode) and run /reload, then /mcp.")
+    print("     If the app was already open before the servers started, opencode caches the")
+    print("     failure: restart the app (or run /reload) with the servers already running.")
+    print("     On Workstation the GUI binary is /opt/OpenCode/ai.opencode.")
+    print()
+    print("  4. Smoke test:")
+    print('       "Use rea to open /usr/bin/ls and show me the binary_overview."')
+    print()
+    print_bold("Config")
+    print(f"  {OPENCODE_CONFIG}")
+    print()
+    print_bold("Docs")
+    print(f"  {REPO_URL}")
+    print(f"  {RAW_RUN_URL}")
+    print()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
