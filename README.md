@@ -164,6 +164,7 @@ Por defecto **no pregunta nada** y arranca. Si querés que confirme antes, usá 
 | `--uninstall` | Detiene y elimina solo los servicios de usuario; no toca paquetes, REA, romdev ni GitHub MCP. |
 | `--token-reset` | Borra el token de GitHub guardado y la entrada `github` de OpenCode. No borra el binario. |
 | `--with-cli` | Además de la GUI, instala el CLI de OpenCode. |
+| `--version` | Muestra la versión del instalador. |
 
 **Qué instala y configura:**
 
