@@ -152,7 +152,7 @@ chmod +x run.py
 ./run.py
 ```
 
-Por defecto **no pregunta nada** y arranca. Si querés que confirme antes, usá `./run.py --confirm`.
+Por defecto **no pregunta nada** y arranca. Si querés que confirme antes, usá `python3 run.py --confirm`.
 
 | Opción | Qué hace |
 | --- | --- |
@@ -231,7 +231,7 @@ sudo dnf install -y \
 ```
 
 > **GUI, no CLI:** `https://opencode.ai/v2/install` instala el CLI/TUI. La aplicación de
-> escritorio es el RPM. Si querés los dos, usá `./run.py --with-cli`.
+> escritorio es el RPM. Si querés los dos, usá `python3 run.py --with-cli`.
 
 #### 6.4 REA, mcp-proxy y el skill
 
@@ -380,19 +380,19 @@ permissions** no agregues nada.
 
 No le des permisos de escritura: el servidor ya corre en `--read-only`.
 
-Después volvé a correr `./run.py` para que agregue la entrada `github` a la configuración de
+Después volvé a correr `python3 run.py` para que agregue la entrada `github` a la configuración de
 OpenCode. Si lo corrés de forma interactiva, el instalador te pide el token con la entrada
 oculta: **no se ve nada al pegar**, y después de Enter confirma cuántos caracteres capturó.
 Verificá con `/mcp`: debe aparecer `github` conectado.
 
-Para borrar el token guardado y la entrada `github` de OpenCode: `./run.py --token-reset`.
+Para borrar el token guardado y la entrada `github` de OpenCode: `python3 run.py --token-reset`.
 Pide confirmación; con `--yes` no pregunta. No borra el binario ni el lanzador, así que podés
-volver a correr `./run.py` para cargar otro token. Después, reiniciá OpenCode o hacé `/reload`.
+volver a correr `python3 run.py` para cargar otro token. Después, reiniciá OpenCode o hacé `/reload`.
 Esto **no revoca** el token en GitHub: si querés invalidarlo, borralo en
 <https://github.com/settings/personal-access-tokens>. `recomp-doctor` muestra
 `github-mcp: ready` y `github tok: configured`.
 
-Si no querés el servidor, usá `./run.py --no-github`.
+Si no querés el servidor, usá `python3 run.py --no-github`.
 
 #### 6.9 Servicios de usuario
 
@@ -430,7 +430,7 @@ systemctl --user enable --now recomp-mcp.service recomp-romdev.service
 Para detenerlos y quitar las unidades sin desinstalar paquetes ni herramientas:
 
 ```bash
-./run.py --uninstall
+python3 run.py --uninstall
 ```
 
 ---
@@ -510,7 +510,7 @@ fallo. Corré `/reload` o cerrá y volvé a abrir la app con los servicios ya ac
 | dnf avisa `checksum doesn't match` en un mirror | Mirror desincronizado | Reintentá; si persiste, cambiá de mirror |
 | `run.py` queda en “Selecting a JDK” | Un repo de terceros (por ejemplo `ladybird`) pide importar una clave GPG y `dnf` espera una confirmación que el script ocultaba | Ya está corregido (`dnf info </dev/null`); si persiste, deshabilitá ese repo con `sudo dnf config-manager setopt <repo>.enabled=0` o importá su clave |
 | La GUI no abre | Falta una biblioteca del sistema | Ejecutá `/opt/OpenCode/ai.opencode` en una terminal y leé el error |
-| `github` no aparece en `/mcp` | Falta el token o no se volvió a correr `run.py` | Creá `~/.config/recomp-guide/github.env` y volvé a correr `./run.py` |
+| `github` no aparece en `/mcp` | Falta el token o no se volvió a correr `run.py` | Creá `~/.config/recomp-guide/github.env` y volvé a correr `python3 run.py` |
 | `github` falla con 401 | Token inválido, vencido o sin permisos | Generá otro token fine-grained y actualizá el env file |
 | El token dice “This token does not have access to any repositories” | Se generó sin elegir Repository access | Editá el token y seleccioná Public repositories (read-only), o Only select repositories con repos |
 
@@ -574,10 +574,10 @@ durante la instalación, en tu terminal; el agente nunca la ve.
 | Actualizar mcp-proxy | `uv tool upgrade mcp-proxy` |
 | Actualizar REA | `npm update -g rea-agents` |
 | Actualizar romdev | `npm-24 update -g romdevtools` |
-| Reparar todo | `./run.py` |
-| Quitar los servicios | `./run.py --uninstall` |
-| Quitar el token de GitHub | `./run.py --token-reset` |
-| Actualizar GitHub MCP | Borrá `~/.local/bin/github-mcp-server` y volvé a correr `./run.py` |
+| Reparar todo | `python3 run.py` |
+| Quitar los servicios | `python3 run.py --uninstall` |
+| Quitar el token de GitHub | `python3 run.py --token-reset` |
+| Actualizar GitHub MCP | Borrá `~/.local/bin/github-mcp-server` y volvé a correr `python3 run.py` |
 | Quitar GitHub MCP | Borrá el binario y el lanzador, quitá `github` de `opencode.json` y borrá `github.env` |
 
 Después de actualizar, reiniciá los servicios y recargá OpenCode:
