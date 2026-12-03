@@ -406,8 +406,10 @@ def npm_allow_scripts(npm_bin: str) -> None:
         )
         major = int(result.stdout.strip().split(".")[0])
     except (OSError, ValueError):
-        return
-    if major >= 11:
+        major = 0  # the check itself failed (e.g. node-24 was broken)
+    # Setting the key is harmless on older npm, so do it even if the version
+    # check failed: otherwise romdevtools gets installed without its binaries.
+    if major >= 11 or major == 0:
         run(
             [
                 npm_bin,
@@ -752,6 +754,12 @@ from pathlib import Path
 
 NODE = {node24!r}
 SERVER = Path.home() / ".npm-global" / "lib" / "node_modules" / "romdevtools" / "src" / "mcp" / "server.js"
+if not os.access(NODE, os.X_OK):
+    print("romdev-server: Node 24 not found at %s" % NODE, file=sys.stderr)
+    raise SystemExit(1)
+if not SERVER.is_file():
+    print("romdev-server: missing %s (re-run ./run.py)" % SERVER, file=sys.stderr)
+    raise SystemExit(1)
 os.execv(NODE, [NODE, str(SERVER), *sys.argv[1:]])
 """,
     )
@@ -766,6 +774,7 @@ def write_service_launchers() -> None:
 
 import os
 import shutil
+import sys
 from pathlib import Path
 
 HOME = Path.home()
@@ -778,6 +787,11 @@ if java:
 
 proxy = HOME / ".local" / "bin" / "mcp-proxy"
 rea = HOME / ".npm-global" / "bin" / "rea"
+for binary in (proxy, rea):
+    if not binary.exists():
+        print("recomp-start-mcp: missing %s (re-run ./run.py)" % binary,
+              file=sys.stderr)
+        raise SystemExit(1)
 os.execv(
     str(proxy),
     [
@@ -812,6 +826,10 @@ import sys
 from pathlib import Path
 
 server = Path.home() / ".local" / "bin" / "romdev-server"
+if not server.is_file():
+    print("recomp-start-romdev: missing %s (re-run ./run.py)" % server,
+          file=sys.stderr)
+    raise SystemExit(1)
 os.execv(str(server), [str(server), *sys.argv[1:]])
 """,
     )
@@ -866,12 +884,22 @@ def port_open(port: int) -> bool:
         return False
 
 
+def journal_tail(unit: str, lines: int = 12) -> str:
+    result = run(
+        ["journalctl", "--user", "-u", unit, "-n", str(lines), "--no-pager"],
+        check=False,
+        capture=True,
+    )
+    return (result.stdout or result.stderr or "").strip()
+
+
 def verify_mcp_stack() -> None:
     global MCP_VERIFY_FAILED
 
     names = ("rea", "romdev")
     urls = (MCP_REA_URL, MCP_ROMDEV_URL)
     ports = (8082, 7331)
+    units = ("recomp-mcp.service", "recomp-romdev.service")
     launchers = (BIN_DIR / "recomp-start-mcp", BIN_DIR / "recomp-start-romdev")
 
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -879,12 +907,14 @@ def verify_mcp_stack() -> None:
     failed = 0
 
     if INSTALL_SERVICES:
-        for name, url in zip(names, urls, strict=True):
+        for name, url, unit in zip(names, urls, units, strict=True):
             if wait_for_mcp(url, 30):
                 ok(f"{name} answers on {url}")
             else:
-                warn(f"{name} did not answer (unit recomp-{name}.service)")
-                warn(f"  journalctl --user -u recomp-{name}.service -n 40")
+                warn(f"{name} did not answer (unit {unit})")
+                warn(f"  journalctl --user -u {unit} -n 40")
+                for line in journal_tail(unit).splitlines():
+                    warn(f"    {line}")
                 failed = 1
     else:
         processes: dict[str, tuple[subprocess.Popen[bytes], object, str]] = {}
@@ -1168,28 +1198,83 @@ def setup_github_mcp() -> None:
     ok("Launcher: recomp-start-github (read-only)")
 
 
+def mcp_proxy_works() -> bool:
+    """The uv tool launcher must actually run, not just exist as a symlink."""
+    proxy = BIN_DIR / "mcp-proxy"
+    if not proxy.exists():
+        return False
+    result = run([str(proxy), "--version"], check=False, capture=True)
+    return result.returncode == 0
+
+
+def install_mcp_proxy() -> None:
+    """Install mcp-proxy and repair a tool env broken by a Python upgrade.
+
+    uv tools keep their packages in a pythonX.Y/site-packages directory. When
+    Fedora upgrades the system Python minor version, the venv interpreter can
+    point at the new Python while the packages remain in the old directory,
+    and the launcher dies with ModuleNotFoundError. Rebuild it in that case.
+    """
+    log("Installing mcp-proxy")
+    tools = run(["uv", "tool", "list"], check=False, capture=True).stdout or ""
+    installed = any(line.startswith("mcp-proxy") for line in tools.splitlines())
+
+    if installed:
+        if run(["uv", "tool", "upgrade", "mcp-proxy"], check=False).returncode != 0:
+            warn("mcp-proxy upgrade failed; keeping the existing installation")
+        if not mcp_proxy_works():
+            warn("mcp-proxy is broken (uv environment out of sync); rebuilding it")
+            installed = False
+
+    if not installed:
+        run(["uv", "tool", "uninstall", "mcp-proxy"], check=False, capture=True)
+        if run(["uv", "tool", "install", "mcp-proxy"], check=False).returncode != 0:
+            warn("mcp-proxy installation failed; retry when the network is back")
+
+    if mcp_proxy_works():
+        ok("mcp-proxy ready")
+    else:
+        warn(f"{BIN_DIR / 'mcp-proxy'} does not run; REA will not start")
+        warn("  Repair: uv tool uninstall mcp-proxy && uv tool install mcp-proxy")
+
+
+def node_ok(binary: str) -> bool:
+    """node-24 can fail with a libuv symbol error right after a dnf install."""
+    result = run([binary, "--version"], check=False, capture=True)
+    return result.returncode == 0
+
+
 def install_workstation() -> None:
     global GHIDRA_DIR
 
     log("Installing base packages")
+    base_packages = [
+        "dnf-plugins-core",
+        "git",
+        "curl",
+        "tar",
+        "unzip",
+        "procps-ng",
+        "python3",
+        "uv",
+        "mesa-libEGL",
+        "mesa-libGLES",
+    ]
+    if have("node") and have("npm"):
+        dim("Node.js and npm are already installed; skipping dnf Node packages")
+    elif pkg_available("nodejs22") and pkg_available("nodejs22-npm"):
+        # Fedora 45+: the `nodejs` meta-package conflicts with nodejs22-bin,
+        # which already provides the unversioned node/npm symlinks.
+        base_packages.extend(["nodejs22", "nodejs22-npm"])
+    else:
+        base_packages.extend(["nodejs", "npm"])
     run(
         [
             "dnf",
             "install",
             "-y",
             "--setopt=install_weak_deps=False",
-            "dnf-plugins-core",
-            "git",
-            "curl",
-            "tar",
-            "unzip",
-            "procps-ng",
-            "python3",
-            "uv",
-            "nodejs",
-            "npm",
-            "mesa-libEGL",
-            "mesa-libGLES",
+            *base_packages,
         ],
         sudo=True,
     )
@@ -1295,17 +1380,7 @@ def install_workstation() -> None:
             ok("OpenCode CLI installed")
     ensure_path_line()
 
-    log("Installing mcp-proxy")
-    tools = run(["uv", "tool", "list"], check=False, capture=True).stdout or ""
-    if any(line.startswith("mcp-proxy") for line in tools.splitlines()):
-        if run(["uv", "tool", "upgrade", "mcp-proxy"], check=False).returncode != 0:
-            warn("mcp-proxy upgrade failed")
-    else:
-        if run(["uv", "tool", "install", "mcp-proxy"], check=False).returncode != 0:
-            warn(
-                "mcp-proxy installation failed; "
-                "retry when the network is back"
-            )
+    install_mcp_proxy()
 
     log("Installing REA")
     run(["npm", "config", "set", "prefix", str(NPM_GLOBAL)], check=False)
@@ -1330,11 +1405,31 @@ def install_workstation() -> None:
     log("Installing romdevtools")
     node24 = ""
     if have("npm-24"):
-        npm_allow_scripts("npm-24")
-        run(["npm-24", "config", "set", "prefix", str(NPM_GLOBAL)], check=False)
-        if run(["npm-24", "install", "--global", "romdevtools"], check=False).returncode != 0:
-            warn("npm install romdevtools failed; keeping the existing installation")
         node24 = "/usr/bin/node-24"
+        if not node_ok(node24):
+            # Just after dnf installs nodejs24, ldconfig may still resolve an
+            # older libuv (undefined symbol uv_tcp_keepalive_ex).
+            run(["ldconfig"], sudo=True, check=False)
+        if not node_ok(node24):
+            warn(f"{node24} is broken; trying to upgrade Node 24 and libuv")
+            run(
+                ["dnf", "upgrade", "-y", "nodejs24", "nodejs24-libs", "libuv"],
+                sudo=True,
+                check=False,
+            )
+        if not node_ok(node24):
+            warn("node-24 is still broken; romdevtools cannot be installed")
+            node24 = ""
+        else:
+            npm_allow_scripts("npm-24")
+            run(["npm-24", "config", "set", "prefix", str(NPM_GLOBAL)], check=False)
+            if (
+                run(
+                    ["npm-24", "install", "--global", "romdevtools"], check=False
+                ).returncode
+                != 0
+            ):
+                warn("npm install romdevtools failed; keeping the existing installation")
     elif have("node") and node_major("node") >= 24:
         npm_allow_scripts("npm")
         run(["npm", "config", "set", "prefix", str(NPM_GLOBAL)], check=False)
@@ -1472,8 +1567,8 @@ def dry_run_plan() -> None:
     print("Plan for Fedora Workstation:")
     print(
         "  1. Install dnf-plugins-core, git, curl, tar, unzip, procps-ng, "
-        "python3, uv,\n     nodejs, npm, mesa-libEGL and mesa-libGLES "
-        "(without weak dependencies)."
+        "python3, uv,\n     Node 22 (nodejs22 + nodejs22-npm when available), "
+        "mesa-libEGL and\n     mesa-libGLES (without weak dependencies)."
     )
     print("  2. Install a JDK (25, 21 or latest).")
     print("  3. Install nodejs24 + nodejs24-npm.")

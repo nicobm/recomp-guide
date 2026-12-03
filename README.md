@@ -169,8 +169,8 @@ Por defecto **no pregunta nada** y arranca. Si querés que confirme antes, usá 
 **Qué instala y configura:**
 
 1. Paquetes base con `dnf` (sin dependencias débiles): `dnf-plugins-core`, `git`, `curl`,
-   `tar`, `unzip`, `procps-ng`, `python3`, `uv`, `nodejs`, `npm`, `mesa-libEGL`,
-   `mesa-libGLES`.
+   `tar`, `unzip`, `procps-ng`, `python3`, `uv`, `nodejs22`, `nodejs22-npm` (si están
+   disponibles; si no, `nodejs` y `npm`), `mesa-libEGL`, `mesa-libGLES`.
 2. JDK 25 (o 21 si tu release no tiene 25).
 3. `nodejs24` + `nodejs24-npm`.
 4. Ghidra desde COPR `davidgf/ghidra`; si falla, baja el ZIP oficial a `/opt/ghidra`.
@@ -209,7 +209,7 @@ Si COPR no tiene una compilación para tu release, `run.py` baja el ZIP oficial 
 
 ```bash
 sudo dnf install -y --setopt=install_weak_deps=False \
-  uv nodejs npm procps-ng git curl unzip tar mesa-libEGL mesa-libGLES
+  uv nodejs22 nodejs22-npm procps-ng git curl unzip tar mesa-libEGL mesa-libGLES
 sudo dnf install -y --setopt=install_weak_deps=False nodejs24 nodejs24-npm
 
 node --version        # v22.x (el del sistema)
@@ -218,7 +218,10 @@ uv --version
 ```
 
 Fedora instala Node 22 como `node` y Node 24 como `node-24`, a propósito. REA funciona con
-el 22; romdev necesita el 24 y lo invocamos por ruta absoluta.
+el 22; romdev necesita el 24 y lo invocamos por ruta absoluta. En Fedora 45 pedir el
+metapaquete `nodejs` choca con `nodejs22-bin` (ambos proveen `alternative-for(nodejs-bin)`):
+instalá `nodejs22` + `nodejs22-npm`, o simplemente no pidas nada si `node` y `npm` ya
+existen. `run.py` decide esto solo.
 
 #### 6.3 OpenCode Desktop (GUI)
 
@@ -501,6 +504,10 @@ fallo. Corré `/reload` o cerrá y volvé a abrir la app con los servicios ya ac
 | Síntoma | Causa | Solución |
 | --- | --- | --- |
 | `/mcp` muestra `ECONNREFUSED` con los puertos escuchando | OpenCode cacheó el estado anterior | `/reload` o reiniciar la app |
+| `/mcp` muestra `ECONNREFUSED`, los puertos no escuchan y los servicios dicen `activating (auto-restart)` | Los lanzadores mueren al arrancar; mirá `journalctl --user -u recomp-mcp.service -n 40` | `run.py` repara los lanzadores y reinicia los servicios; volvé a correrlo |
+| `ModuleNotFoundError: No module named 'mcp_proxy'` en `recomp-mcp.service` | El entorno de `uv tool` quedó en otro Python minor (ej. 3.14 vs 3.15) tras un upgrade | `run.py` lo detecta y reconstruye; a mano: `uv tool uninstall mcp-proxy && uv tool install mcp-proxy` |
+| `/usr/bin/node-24: symbol lookup error: ... uv_tcp_keepalive_ex` al instalar romdevtools | `libnode`/`libuv` desincronizados justo después de `dnf` | `run.py` pasa `ldconfig` y, si hace falta, actualiza `nodejs24 nodejs24-libs libuv` |
+| `dnf` dice `nodejs22-bin ... conflicto con alternative-for(nodejs-bin) ... nodejs` | El metapaquete `nodejs` choca con los symlinks versionados de Fedora 45 | `run.py` instala `nodejs22`/`nodejs22-npm` o saltea el paso si `node` y `npm` ya están; no uses `--allowerasing` |
 | `systemctl --user status` dice `inactive` | Servicios no habilitados | `systemctl --user enable --now recomp-mcp recomp-romdev` |
 | `rea doctor` dice `environment_healthy: false` | Faltan Hopper/IDA/JADX/Kuna o el skill; son opcionales | Revisá `providerInspections`: `ghidra: available: true` es lo que importa |
 | `npm` avisa `install scripts not yet covered by allowScripts` | npm 11 bloquea lifecycle scripts | `npm-24 config set allow-scripts romdevtools,@kmamal/sdl,native-gles,@scarf/scarf,native-dawn --location=user` y reinstalá |
