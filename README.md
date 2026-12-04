@@ -153,24 +153,28 @@ chmod +x run.py
 ```
 
 Por defecto **no pregunta nada** y arranca. Si querés que confirme antes, usá `python3 run.py --confirm`.
+La única excepción es el GitHub MCP: en una sesión interactiva **siempre preguntá qué hacer**,
+con cuatro opciones: `install`, `update`, `uninstall` o `skip` (Enter = `skip`). Con `--yes`
+instala sin preguntar y con `--no-github` ni pregunta.
 
 | Opción | Qué hace |
 | --- | --- |
 | `--dry-run` | Muestra el plan y no cambia nada. |
 | `--confirm` | Pide confirmación antes de instalar. Por defecto no pregunta nada. |
-| `--yes` | No pregunta al desinstalar. |
+| `--yes` | No pregunta al desinstalar; para GitHub MCP equivale a `install`. |
 | `--no-services` | No instala los servicios systemd; arrancás los lanzadores a mano. |
 | `--no-github` | No instala el GitHub MCP server. |
 | `--uninstall` | Detiene y elimina solo los servicios de usuario; no toca paquetes, REA, romdev ni GitHub MCP. |
-| `--token-reset` | Borra el token de GitHub guardado y la entrada `github` de OpenCode. No borra el binario. |
+| `--token-reset` | Borra el token del GNOME Keyring y la entrada `github` de OpenCode. Antes de borrar archivos `github.env` viejos pide confirmación explícita. |
 | `--with-cli` | Además de la GUI, instala el CLI de OpenCode. |
 | `--version` | Muestra la versión del instalador. |
 
 **Qué instala y configura:**
 
 1. Paquetes base con `dnf` (sin dependencias débiles): `dnf-plugins-core`, `git`, `curl`,
-   `tar`, `unzip`, `procps-ng`, `python3`, `uv`, `nodejs22`, `nodejs22-npm` (si están
-   disponibles; si no, `nodejs` y `npm`), `mesa-libEGL`, `mesa-libGLES`.
+   `tar`, `unzip`, `procps-ng`, `python3`, `uv`, `libsecret-tools`, `gnome-keyring`,
+   `nodejs22`, `nodejs22-npm` (si están disponibles; si no, `nodejs` y `npm`),
+   `mesa-libEGL`, `mesa-libGLES`.
 2. JDK 25 (o 21 si tu release no tiene 25).
 3. `nodejs24` + `nodejs24-npm`.
 4. Ghidra desde COPR `davidgf/ghidra`; si falla, baja el ZIP oficial a `/opt/ghidra`.
@@ -182,6 +186,8 @@ Por defecto **no pregunta nada** y arranca. Si querés que confirme antes, usá 
    `recomp-doctor` (más `romdev-server`).
 10. Servicios de usuario `recomp-mcp` y `recomp-romdev`, habilitados y arrancados.
 11. Un smoke test real de los endpoints de REA y romdev.
+12. Desktop Plus (el fork de GitHub Desktop con soporte Linux) desde
+    `rpm.desktop-plus.org`, con su repositorio y clave GPG.
 
 El log completo queda en `~/.cache/recomp-guide/install-*.log`.
 
@@ -349,15 +355,23 @@ proyecto resolvió una función sin que vos copies y pegues.
 github-mcp-server stdio --read-only --toolsets repos,issues,pull_requests
 ```
 
-El token **no** va en `opencode.json`. Se guarda en un archivo aparte con permisos 600:
+El token **no** va en `opencode.json` ni en un archivo de texto. Se guarda en el
+**GNOME Keyring** (Secret Service) con la entrada `service=recomp-guide-github-mcp`,
+`account=github.com`. El lanzador `recomp-start-github` lo consulta al arrancar.
+
+Si lo hacés a mano (lo normal es que lo haga `python3 run.py` con entrada oculta):
 
 ```bash
-install -m 700 -d ~/.config/recomp-guide
 read -rsp "GitHub token: " GH_TOKEN; echo
-printf 'GITHUB_PERSONAL_ACCESS_TOKEN=%s\n' "$GH_TOKEN" > ~/.config/recomp-guide/github.env
+printf '%s' "$GH_TOKEN" | secret-tool store \
+  --label="recomp-guide GitHub MCP token" \
+  service recomp-guide-github-mcp account github.com
 unset GH_TOKEN
-chmod 600 ~/.config/recomp-guide/github.env
 ```
+
+Si queda algún `github.env` de una versión anterior, `run.py` lo migra al keyring y
+borra el archivo. `--token-reset` limpia el keyring y, antes de borrar cualquier
+`github.env` que encuentre en el sistema, te pide confirmación escribiendo `delete`.
 
 Si querés los permisos explícitos, podés abrir esta URL con los permisos ya precargados:
 
@@ -383,21 +397,49 @@ permissions** no agregues nada.
 
 No le des permisos de escritura: el servidor ya corre en `--read-only`.
 
-Después volvé a correr `python3 run.py` para que agregue la entrada `github` a la configuración de
-OpenCode. Si lo corrés de forma interactiva, el instalador te pide el token con la entrada
-oculta: **no se ve nada al pegar**, y después de Enter confirma cuántos caracteres capturó.
+Después volvé a correr `python3 run.py`. En una sesión interactiva el instalador pregunta
+`install / update / uninstall / skip`:
+
+- `install`: instala el binario, guarda el token en el keyring y registra `github` en OpenCode.
+- `update`: vuelve a bajar el binario y reescribe lanzador y configuración, conservando el token.
+- `uninstall`: borra binario y lanzador y quita la entrada `github` de OpenCode; el token queda
+  en el keyring para una futura reinstallación.
+- `skip`: no toca nada (es lo que hace Enter).
+
+Si elegís `install` o `update`, te pide el token con entrada oculta: **no se ve nada al pegar**,
+y después de Enter confirma cuántos caracteres capturó.
 Verificá con `/mcp`: debe aparecer `github` conectado.
 
 Para borrar el token guardado y la entrada `github` de OpenCode: `python3 run.py --token-reset`.
-Pide confirmación; con `--yes` no pregunta. No borra el binario ni el lanzador, así que podés
-volver a correr `python3 run.py` para cargar otro token. Después, reiniciá OpenCode o hacé `/reload`.
+Limpia el keyring y busca `github.env` en `$HOME` y `/tmp`; antes de borrar esos archivos
+pide confirmación escribiendo `delete` (ni `--yes` la saltea). No borra el binario ni el
+lanzador, así que podés volver a correr `python3 run.py` para cargar otro token. Después,
+reiniciá OpenCode o hacé `/reload`.
 Esto **no revoca** el token en GitHub: si querés invalidarlo, borralo en
 <https://github.com/settings/personal-access-tokens>. `recomp-doctor` muestra
 `github-mcp: ready` y `github tok: configured`.
 
 Si no querés el servidor, usá `python3 run.py --no-github`.
 
-#### 6.9 Servicios de usuario
+#### 6.9 Desktop Plus (cliente GitHub GUI)
+
+`run.py` también instala **Desktop Plus**, un fork open source de GitHub Desktop con
+soporte Linux. Es el cliente gráfico para clonar, ver diffs, commitear, pushear y abrir
+PRs sin copiar tokens: el login es por navegador y la credencial queda en el keyring.
+
+El instalador importa la clave GPG, agrega el repositorio y lo instala de forma
+idempotente:
+
+```bash
+sudo rpm --import https://gpg.desktop-plus.org/public.key
+echo -e "[desktop-plus]\nname=Desktop Plus\nbaseurl=https://rpm.desktop-plus.org/\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=https://gpg.desktop-plus.org/public.key" | sudo tee /etc/yum.repos.d/desktop-plus.repo
+sudo dnf check-update --refresh
+sudo dnf install desktop-plus
+```
+
+Abrilo desde Activities o con `desktop-plus`. No es un producto oficial de GitHub.
+
+#### 6.10 Servicios de usuario
 
 ```bash
 mkdir -p ~/.config/systemd/user
@@ -517,8 +559,8 @@ fallo. Corré `/reload` o cerrá y volvé a abrir la app con los servicios ya ac
 | dnf avisa `checksum doesn't match` en un mirror | Mirror desincronizado | Reintentá; si persiste, cambiá de mirror |
 | `run.py` queda en “Selecting a JDK” | Un repo de terceros (por ejemplo `ladybird`) pide importar una clave GPG y `dnf` espera una confirmación que el script ocultaba | Ya está corregido (`dnf info </dev/null`); si persiste, deshabilitá ese repo con `sudo dnf config-manager setopt <repo>.enabled=0` o importá su clave |
 | La GUI no abre | Falta una biblioteca del sistema | Ejecutá `/opt/OpenCode/ai.opencode` en una terminal y leé el error |
-| `github` no aparece en `/mcp` | Falta el token o no se volvió a correr `run.py` | Creá `~/.config/recomp-guide/github.env` y volvé a correr `python3 run.py` |
-| `github` falla con 401 | Token inválido, vencido o sin permisos | Generá otro token fine-grained y actualizá el env file |
+| `github` no aparece en `/mcp` | Falta el token en el keyring o no se volvió a correr `run.py` | Corré `python3 run.py` y guardá el token en GNOME Keyring |
+| `github` falla con 401 | Token inválido, vencido o sin permisos | Generá otro token fine-grained y guardalo con `python3 run.py --token-reset` + `python3 run.py` |
 | El token dice “This token does not have access to any repositories” | Se generó sin elegir Repository access | Editá el token y seleccioná Public repositories (read-only), o Only select repositories con repos |
 
 ---
@@ -535,9 +577,10 @@ fallo. Corré `/reload` o cerrá y volvé a abrir la app con los servicios ya ac
    ejecutan con tu usuario. Instalá versiones publicadas y revisá los avisos.
 4. **La VM es el límite.** Snapshot antes de probar binarios desconocidos y descartá la VM si
    algo se comporta raro. Analizá solo binarios y ROMs que tengas derecho a usar.
-5. **Token de GitHub.** Vive en `~/.config/recomp-guide/github.env` con permisos 600 y el
-   servidor corre en `--read-only`. No lo pegues en `opencode.json`, en un prompt ni en un
-   commit. Si se filtra, revocalo y regeneralo.
+5. **Token de GitHub.** Vive en el GNOME Keyring (nunca en texto plano) y el servidor corre
+   en `--read-only`. No lo pegues en `opencode.json`, en un prompt ni en un commit. Si se
+   filtra, revocalo y regeneralo. `--token-reset` limpia el keyring y te pide confirmación
+   antes de borrar cualquier `github.env` antiguo.
 
 ---
 
@@ -585,7 +628,7 @@ durante la instalación, en tu terminal; el agente nunca la ve.
 | Quitar los servicios | `python3 run.py --uninstall` |
 | Quitar el token de GitHub | `python3 run.py --token-reset` |
 | Actualizar GitHub MCP | Borrá `~/.local/bin/github-mcp-server` y volvé a correr `python3 run.py` |
-| Quitar GitHub MCP | Borrá el binario y el lanzador, quitá `github` de `opencode.json` y borrá `github.env` |
+| Quitar GitHub MCP | Borrá el binario y el lanzador, quitá `github` de `opencode.json` y usá `python3 run.py --token-reset` para el keyring |
 
 Después de actualizar, reiniciá los servicios y recargá OpenCode:
 

@@ -33,7 +33,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-SCRIPT_VERSION = "3.0.0"
+SCRIPT_VERSION = "3.1.0"
 REPO_URL = "https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL = "https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.py"
 OPENCODE_DESKTOP_RPM = (
@@ -47,6 +47,13 @@ GITHUB_MCP_TOOLSETS = "repos,issues,pull_requests"
 NPM_ALLOW_SCRIPTS = "romdevtools,@kmamal/sdl,native-gles,@scarf/scarf,native-dawn"
 MCP_REA_URL = "http://127.0.0.1:8082/mcp"
 MCP_ROMDEV_URL = "http://127.0.0.1:7331/mcp"
+
+# El token del GitHub MCP vive en GNOME Keyring (Secret Service), nunca en un
+# archivo.  El lanzador lo consulta al arrancar el servidor.
+SECRET_SERVICE = "recomp-guide-github-mcp"
+SECRET_ACCOUNT = "github.com"
+SECRET_LABEL = "recomp-guide GitHub MCP token"
+SECRET_ATTRS = ("service", SECRET_SERVICE, "account", SECRET_ACCOUNT)
 
 HOME = Path.home()
 BIN_DIR = HOME / ".local" / "bin"
@@ -63,6 +70,8 @@ INSTALL_SERVICES = True
 UNINSTALL = False
 TOKEN_RESET = False
 INSTALL_GITHUB = True
+# install | update | uninstall | skip
+GITHUB_ACTION = "skip"
 WITH_CLI = False
 MCP_VERIFY_FAILED = False
 ARCH = os.uname().machine
@@ -318,6 +327,7 @@ def fetch_json(url: str, *, timeout: int = 30) -> object:
 
 
 def read_token(path: Path) -> str:
+    """Lee el token de un github.env antiguo (solo para migrar al keyring)."""
     try:
         for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
             if line.startswith("GITHUB_PERSONAL_ACCESS_TOKEN="):
@@ -325,6 +335,121 @@ def read_token(path: Path) -> str:
     except OSError:
         pass
     return ""
+
+
+def secret_lookup() -> str:
+    """Devuelve el token desde GNOME Keyring, o "" si no está disponible."""
+    if not have("secret-tool"):
+        return ""
+    try:
+        result = subprocess.run(
+            ["secret-tool", "lookup", *SECRET_ATTRS],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def secret_store(token: str) -> bool:
+    """Guarda el token en GNOME Keyring. Nunca lo escribe en un archivo."""
+    if not have("secret-tool") or not token:
+        return False
+    try:
+        result = subprocess.run(
+            ["secret-tool", "store", f"--label={SECRET_LABEL}", *SECRET_ATTRS],
+            input=token,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
+
+def secret_clear() -> bool:
+    """Borra la entrada del token en GNOME Keyring."""
+    if not have("secret-tool"):
+        return False
+    try:
+        result = subprocess.run(
+            ["secret-tool", "clear", *SECRET_ATTRS],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
+
+def find_legacy_env_files() -> list[Path]:
+    """Busca copias antiguas de github.env en el home y en /tmp."""
+    names = {"github.env", ".github.env"}
+    skip = {
+        ".cache", ".npm", ".npm-global", ".cargo", ".rustup", ".git",
+        "node_modules", "__pycache__", ".mozilla", ".var", "Trash",
+    }
+    found: set[Path] = set()
+    for root in (HOME, Path("/tmp"), Path("/var/tmp")):
+        if not root.is_dir():
+            continue
+        for directory, dirs, files in os.walk(root, followlinks=False):
+            dirs[:] = [name for name in dirs if name not in skip]
+            for name in files:
+                if name in names:
+                    found.add(Path(directory) / name)
+    return sorted(found)
+
+
+def confirm_delete_files(paths: list[Path]) -> bool:
+    """Pide confirmación explícita, sin que --yes la saltee."""
+    if not paths:
+        return False
+    print(f"\nSe encontraron {len(paths)} archivos con token en texto plano:")
+    for path in paths[:50]:
+        print(f"  {path}")
+    if len(paths) > 50:
+        print(f"  ... y {len(paths) - 50} más")
+    if not sys.stdin.isatty():
+        warn("Shell no interactiva: no se borró ningún archivo.")
+        return False
+    try:
+        answer = input('Escribí "delete" para borrarlos: ').strip().lower()
+    except EOFError:
+        answer = ""
+    return answer == "delete"
+
+
+def choose_github_action() -> str:
+    """Pregunta qué hacer con el servidor MCP de GitHub."""
+    print("\nGitHub MCP (servidor local de solo lectura):")
+    print("  install   - instalar/activar y registrar en OpenCode")
+    print("  update    - actualizar el binario y volver a registrar")
+    print("  uninstall - quitar el binario, el lanzador y la entrada de OpenCode")
+    print("  skip      - no tocar nada")
+    while True:
+        try:
+            answer = input(
+                "Opción [install/update/uninstall/skip] (enter = skip): "
+            ).strip().lower()
+        except EOFError:
+            answer = ""
+        if answer in ("", "skip", "s"):
+            return "skip"
+        if answer in ("install", "i", "y", "yes"):
+            return "install"
+        if answer in ("update", "u"):
+            return "update"
+        if answer in ("uninstall", "remove", "r", "n", "no"):
+            return "uninstall"
+        print("Respondé install, update, uninstall o skip.")
 
 
 def atomic_write_json(path: Path, data: object) -> None:
@@ -380,14 +505,18 @@ def merge_opencode_config(config_path: Path) -> None:
     }
 
     github_launcher = BIN_DIR / "recomp-start-github"
-    github_env = CONFIG_DIR / "github.env"
-    github_ready = github_launcher.is_file() and bool(read_token(github_env))
-    if github_ready:
-        servers["github"] = {
-            "type": "local",
-            "command": [str(github_launcher)],
-            "enabled": True,
-        }
+    if GITHUB_ACTION in ("install", "update"):
+        if github_launcher.is_file() and bool(secret_lookup()):
+            servers["github"] = {
+                "type": "local",
+                "command": [str(github_launcher)],
+                "enabled": True,
+            }
+        else:
+            warn("GitHub MCP launcher or token is missing; not registering it.")
+    elif GITHUB_ACTION == "uninstall":
+        servers.pop("github", None)
+    # "skip" deja la configuración exactamente como estaba.
 
     atomic_write_json(config_path, data)
     print(f"updated {config_path}", flush=True)
@@ -523,14 +652,23 @@ def uninstall_services() -> None:
 
 
 def reset_github_token() -> None:
-    env_file = CONFIG_DIR / "github.env"
     config_path = OPENCODE_CONFIG
 
-    if env_file.is_file():
-        env_file.unlink()
-        ok(f"removed {env_file}")
+    if secret_clear():
+        ok("GitHub token removed from GNOME Keyring")
     else:
-        warn(f"No stored token at {env_file}")
+        warn("Could not clear the GNOME Keyring entry (or secret-tool is missing)")
+
+    legacy = find_legacy_env_files()
+    if legacy and confirm_delete_files(legacy):
+        for path in legacy:
+            try:
+                path.unlink()
+                ok(f"removed {path}")
+            except OSError as exc:
+                warn(f"could not remove {path}: {exc}")
+    elif legacy:
+        warn("Legacy token files were kept; delete them yourself if needed")
 
     if config_path.is_file():
         try:
@@ -565,6 +703,7 @@ DOCTOR_TEMPLATE = '''#!/usr/bin/env python3
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import urllib.request
@@ -677,15 +816,18 @@ def main():
     print("  romdev:       %s" % ("ready" if os.access(romdev, os.X_OK) else "missing"))
     github = HOME / ".local/bin/github-mcp-server"
     print("  github-mcp:   %s" % ("ready" if os.access(github, os.X_OK) else "missing"))
-    env_file = HOME / ".config/recomp-guide/github.env"
+    secret_tool = shutil.which("secret-tool")
     configured = False
-    try:
-        for line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
-            if line.startswith("GITHUB_PERSONAL_ACCESS_TOKEN=") and line.split("=", 1)[1].strip():
-                configured = True
-                break
-    except OSError:
-        pass
+    if secret_tool:
+        try:
+            token = subprocess.run(
+                [secret_tool, "lookup", *__SECRET_ATTRS__],
+                capture_output=True, text=True, timeout=10, check=False,
+            ).stdout.strip()
+            configured = bool(token)
+            del token
+        except (OSError, subprocess.SubprocessError):
+            pass
     print("  github tok:   %s" % ("configured" if configured else "missing"))
     print()
     print("-- HTTP --")
@@ -702,37 +844,47 @@ if __name__ == "__main__":
 def write_doctor() -> None:
     write_executable(
         BIN_DIR / "recomp-doctor",
-        DOCTOR_TEMPLATE.replace("__GHIDRA_DIR__", repr(GHIDRA_DIR)),
+        DOCTOR_TEMPLATE.replace("__GHIDRA_DIR__", repr(GHIDRA_DIR)).replace(
+            "__SECRET_ATTRS__", repr(list(SECRET_ATTRS))
+        ),
     )
 
 
 def write_github_launcher() -> None:
     write_executable(
         BIN_DIR / "recomp-start-github",
-        """\
+        f"""\
 #!/usr/bin/env python3
-# Start the GitHub MCP server (read-only) with the stored token.
+# Start the GitHub MCP server (read-only) with the token from GNOME Keyring.
 
 import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
-HOME = Path.home()
-env_file = HOME / ".config" / "recomp-guide" / "github.env"
+ATTRS = {list(SECRET_ATTRS)!r}
+tool = shutil.which("secret-tool")
 token = ""
-if env_file.is_file():
-    for line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
-        if line.startswith("GITHUB_PERSONAL_ACCESS_TOKEN="):
-            token = line.split("=", 1)[1].strip()
-            break
+if tool:
+    try:
+        result = subprocess.run(
+            [tool, "lookup", *ATTRS],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        if result.returncode == 0:
+            token = result.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        token = ""
 if not token:
     print(
-        "recomp-start-github: missing GITHUB_PERSONAL_ACCESS_TOKEN in %s" % env_file,
+        "recomp-start-github: no token in GNOME Keyring "
+        "(service=%s, account=%s). Run python3 run.py." % (ATTRS[1], ATTRS[3]),
         file=sys.stderr,
     )
     raise SystemExit(1)
 os.environ["GITHUB_PERSONAL_ACCESS_TOKEN"] = token
-server = HOME / ".local" / "bin" / "github-mcp-server"
+server = Path.home() / ".local" / "bin" / "github-mcp-server"
 os.execv(
     str(server),
     [str(server), "stdio", "--read-only", "--toolsets", "repos,issues,pull_requests"],
@@ -1046,13 +1198,34 @@ GitHub MCP token (fine-grained, read-only):
 
 
 def setup_github_mcp() -> None:
-    global INSTALL_GITHUB
+    global INSTALL_GITHUB, GITHUB_ACTION
 
     if not INSTALL_GITHUB:
         return
 
+    # Esta decisión es del usuario: no activamos el MCP "porque sí".
+    if ASSUME_YES:
+        GITHUB_ACTION = "install"
+    elif sys.stdin.isatty():
+        GITHUB_ACTION = choose_github_action()
+    else:
+        warn("Non-interactive shell without --yes: GitHub MCP left as-is.")
+        GITHUB_ACTION = "skip"
+
+    launcher = BIN_DIR / "recomp-start-github"
     binary = BIN_DIR / "github-mcp-server"
+    if GITHUB_ACTION == "skip":
+        return
+    if GITHUB_ACTION == "uninstall":
+        for path in (launcher, binary):
+            if path.is_file():
+                path.unlink()
+                ok(f"removed {path}")
+        ok("GitHub MCP uninstalled from OpenCode; token left in GNOME Keyring")
+        return
+
     env_file = CONFIG_DIR / "github.env"
+    update = GITHUB_ACTION == "update"
 
     log("Installing the GitHub MCP server")
     BIN_DIR.mkdir(parents=True, exist_ok=True)
@@ -1062,9 +1235,11 @@ def setup_github_mcp() -> None:
         warn(f"GitHub MCP: unsupported architecture {ARCH}; skipping")
         return
 
-    if binary.is_file() and os.access(binary, os.X_OK):
+    if binary.is_file() and os.access(binary, os.X_OK) and not update:
         ok("github-mcp-server already installed")
     else:
+        if update and binary.is_file():
+            dim(f"Updating github-mcp-server at {binary}")
         try:
             release = fetch_json(
                 f"https://api.github.com/repos/{GITHUB_MCP_REPO}/releases/latest"
@@ -1145,8 +1320,12 @@ def setup_github_mcp() -> None:
         pass
 
     token = os.environ.get("GITHUB_PERSONAL_ACCESS_TOKEN", "").strip()
+    if not token:
+        token = secret_lookup()
+    migrated = False
     if not token and env_file.is_file() and env_file.stat().st_size:
         token = read_token(env_file)
+        migrated = bool(token)
     if not token and sys.stdin.isatty():
         github_token_help()
         print(
@@ -1175,15 +1354,16 @@ def setup_github_mcp() -> None:
                 "Classic token detected: it includes write access; "
                 "prefer a fine-grained read-only token."
             )
-        fd = os.open(
-            env_file,
-            os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
-            0o600,
-        )
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(f"GITHUB_PERSONAL_ACCESS_TOKEN={token}\n")
-        env_file.chmod(0o600)
-        ok(f"GitHub token stored in {env_file}")
+        if secret_store(token):
+            ok("GitHub token stored in GNOME Keyring")
+            if migrated and env_file.is_file():
+                env_file.unlink()
+                ok(f"migrated and removed plaintext file {env_file}")
+        else:
+            warn("GNOME Keyring is unavailable; token was not stored.")
+            warn("  Install libsecret-tools, unlock the keyring and re-run run.py.")
+            if migrated:
+                warn(f"  The old plaintext file was kept: {env_file}")
     else:
         warn("No GitHub token configured; github MCP will not be added to OpenCode.")
         warn(
@@ -1191,7 +1371,7 @@ def setup_github_mcp() -> None:
             "(Metadata is automatic)."
         )
         warn("  https://github.com/settings/personal-access-tokens/new")
-        warn(f"  Then re-run ./run.py, or write {env_file} and chmod 600.")
+        warn("  Then re-run ./run.py to store it in GNOME Keyring.")
     del token
 
     write_github_launcher()
@@ -1244,6 +1424,37 @@ def node_ok(binary: str) -> bool:
     return result.returncode == 0
 
 
+def install_desktop_plus() -> None:
+    """Instala Desktop Plus, el fork de GitHub Desktop con soporte Linux."""
+    log("Installing Desktop Plus")
+    if have("desktop-plus"):
+        ok("Desktop Plus already installed")
+        return
+
+    repo_file = Path("/etc/yum.repos.d/desktop-plus.repo")
+    if repo_file.is_file():
+        dim(f"Repository already configured: {repo_file}")
+    else:
+        run(
+            ["rpm", "--import", "https://gpg.desktop-plus.org/public.key"],
+            sudo=True,
+            check=False,
+        )
+        content = (
+            "[desktop-plus]\n"
+            "name=Desktop Plus\n"
+            "baseurl=https://rpm.desktop-plus.org/\n"
+            "enabled=1\n"
+            "gpgcheck=1\n"
+            "repo_gpgcheck=1\n"
+            "gpgkey=https://gpg.desktop-plus.org/public.key\n"
+        )
+        run(["tee", str(repo_file)], sudo=True, input_text=content)
+    run(["dnf", "check-update", "--refresh"], sudo=True, check=False)
+    run(["dnf", "install", "-y", "desktop-plus"], sudo=True)
+    ok("Desktop Plus installed")
+
+
 def install_workstation() -> None:
     global GHIDRA_DIR
 
@@ -1257,6 +1468,8 @@ def install_workstation() -> None:
         "procps-ng",
         "python3",
         "uv",
+        "libsecret-tools",
+        "gnome-keyring",
         "mesa-libEGL",
         "mesa-libGLES",
     ]
@@ -1278,6 +1491,8 @@ def install_workstation() -> None:
         ],
         sudo=True,
     )
+
+    install_desktop_plus()
 
     log("Selecting a JDK")
     java_pkg = ""
@@ -1567,8 +1782,9 @@ def dry_run_plan() -> None:
     print("Plan for Fedora Workstation:")
     print(
         "  1. Install dnf-plugins-core, git, curl, tar, unzip, procps-ng, "
-        "python3, uv,\n     Node 22 (nodejs22 + nodejs22-npm when available), "
-        "mesa-libEGL and\n     mesa-libGLES (without weak dependencies)."
+        "python3, uv,\n     libsecret-tools, gnome-keyring, "
+        "Node 22 (nodejs22 + nodejs22-npm when available),\n     "
+        "mesa-libEGL and mesa-libGLES (without weak dependencies)."
     )
     print("  2. Install a JDK (25, 21 or latest).")
     print("  3. Install nodejs24 + nodejs24-npm.")
@@ -1593,7 +1809,8 @@ def dry_run_plan() -> None:
     print(
         "  9. "
         + (
-            "Install the GitHub MCP server (read-only, token in a 600 file)."
+            "Ask install/update/uninstall/skip for the GitHub MCP server "
+            "(--yes installs, --no-github skips)."
             if INSTALL_GITHUB
             else "Skip the GitHub MCP server (--no-github)."
         )
@@ -1612,6 +1829,7 @@ def dry_run_plan() -> None:
         )
     )
     print(" 13. Smoke-test both MCP endpoints.")
+    print(" 14. Install Desktop Plus from rpm.desktop-plus.org.")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1706,12 +1924,10 @@ def _main(os_release: dict[str, str]) -> int:
     if TOKEN_RESET:
         if DRY_RUN:
             log("Token reset plan")
-            env_file = CONFIG_DIR / "github.env"
-            if env_file.is_file():
-                print(f"  remove {env_file}")
-            else:
-                print(f"  missing {env_file}")
+            print(f"  clear GitHub token from GNOME Keyring ({SECRET_SERVICE})")
             print(f"  remove github entry from {OPENCODE_CONFIG}")
+            for path in find_legacy_env_files():
+                print(f"  ask before removing {path}")
             print()
             dim("Dry run: nothing was changed.")
             return 0
