@@ -32,16 +32,16 @@ import tempfile
 import threading
 import time
 import urllib.request
-import zipfile
 from pathlib import Path
 
-SCRIPT_VERSION = "3.3.1"
+SCRIPT_VERSION = "3.4.0"
 REPO_URL = "https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL = "https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.py"
-OPENCODE_DESKTOP_RPM = (
-    "https://opencode.ai/update/api/latest/desktop/opencode/"
-    "opencode-desktop-linux-x86_64.rpm"
-)
+OPENCODE_REPO = "anomalyco/opencode"
+OPENCODE_DESKTOP_ASSETS = {
+    "x86_64": "opencode-desktop-linux-x86_64.rpm",
+    "aarch64": "opencode-desktop-linux-aarch64.rpm",
+}
 OPENCODE_CLI_INSTALL = "https://opencode.ai/v2/install"
 GHIDRA_COPR = "davidgf/ghidra"
 GITHUB_MCP_REPO = "github/github-mcp-server"
@@ -340,7 +340,7 @@ def ask_zenity():
 
 
 def ask_pinentry():
-    exe = shutil.which("pinentry-gnome3") or shutil.which("pinentry")
+    exe = shutil.which("pinentry-gnome3")
     if not exe:
         return None
     commands = (
@@ -371,7 +371,7 @@ def ask_kdialog():
 
 if shutil.which("zenity"):
     secret = ask_zenity()
-elif shutil.which("pinentry-gnome3") or shutil.which("pinentry"):
+elif shutil.which("pinentry-gnome3"):
     secret = ask_pinentry()
 elif shutil.which("kdialog"):
     secret = ask_kdialog()
@@ -394,7 +394,7 @@ raise SystemExit(1)
 def configure_sudo_gui() -> None:
     """Hace que sudo pida la contraseña con un diálogo gráfico."""
     global SUDO
-    tools = ("zenity", "pinentry-gnome3", "pinentry", "kdialog")
+    tools = ("zenity", "pinentry-gnome3", "kdialog")
     if not any(have(tool) for tool in tools):
         dim("No graphical password helper found; sudo will ask in the terminal")
         return
@@ -404,6 +404,8 @@ def configure_sudo_gui() -> None:
     helper = CACHE_DIR / "sudo-askpass"
     write_executable(helper, SUDO_ASKPASS_SCRIPT)
     os.environ["SUDO_ASKPASS"] = str(helper)
+    # Ni siquiera si sudo ve una TTY: la contraseña siempre va por el diálogo.
+    os.environ["SUDO_ASKPASS_REQUIRE"] = "force"
     SUDO = ["sudo", "-A"]
     ok("sudo will ask for the password with a graphical dialog")
 
@@ -414,16 +416,29 @@ def download(
     *,
     timeout: int = 180,
     retries: int = 3,
+    expected_sha256: str = "",
 ) -> None:
+    """Descarga un archivo; si se da un SHA256, lo verifica mientras baja."""
     last_error: Exception | None = None
     for attempt in range(1, retries + 1):
         try:
             request = urllib.request.Request(
                 url, headers={"User-Agent": f"recomp-guide/{SCRIPT_VERSION}"}
             )
+            digest = hashlib.sha256()
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 with destination.open("wb") as handle:
-                    shutil.copyfileobj(response, handle)
+                    while True:
+                        chunk = response.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        handle.write(chunk)
+                        digest.update(chunk)
+            actual = digest.hexdigest()
+            if expected_sha256 and actual.lower() != expected_sha256.lower():
+                raise RuntimeError(
+                    f"SHA256 mismatch for {url}: expected {expected_sha256}, got {actual}"
+                )
             return
         except Exception as exc:  # noqa: BLE001 - retry any network error
             last_error = exc
@@ -442,6 +457,18 @@ def fetch_json(url: str, *, timeout: int = 30) -> object:
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.load(response)
+
+
+def fetch_text(url: str, *, timeout: int = 30) -> str:
+    request = urllib.request.Request(
+        url, headers={"User-Agent": f"recomp-guide/{SCRIPT_VERSION}"}
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return response.read().decode("utf-8", "replace")
+
+
+def is_sha256(value: str) -> bool:
+    return len(value) == 64 and all(c in "0123456789abcdefABCDEF" for c in value)
 
 
 # ---------------------------------------------------------------------------
@@ -1251,68 +1278,6 @@ def verify_mcp_stack() -> None:
 # ---------------------------------------------------------------------------
 
 
-def install_ghidra_tarball() -> None:
-    log("Falling back to the official Ghidra release")
-
-    try:
-        release = fetch_json(
-            "https://api.github.com/repos/NationalSecurityAgency/ghidra/releases/latest"
-        )
-        assets = release.get("assets", []) if isinstance(release, dict) else []
-        url = ""
-        for asset in assets:
-            name = str(asset.get("name", ""))
-            if (
-                name.startswith("ghidra_")
-                and "_PUBLIC" in name
-                and name.endswith(".zip")
-            ):
-                url = str(asset.get("browser_download_url", ""))
-                break
-    except Exception:  # noqa: BLE001
-        url = ""
-
-    if not url:
-        die("Could not find a Ghidra release ZIP. Install Ghidra manually and re-run.")
-
-    with tempfile.TemporaryDirectory(prefix="recomp-ghidra-") as tmp_name:
-        tmp = Path(tmp_name)
-        archive_path = tmp / "ghidra.zip"
-        log(f"Downloading {url}")
-        download(url, archive_path)
-        with zipfile.ZipFile(archive_path) as archive:
-            archive.extractall(tmp)
-        extracted = next(
-            (
-                item
-                for item in tmp.iterdir()
-                if item.is_dir() and item.name.startswith("ghidra_")
-            ),
-            None,
-        )
-        if extracted is None:
-            die("The Ghidra ZIP did not contain the expected directory.")
-
-        run(["rm", "-rf", "/opt/ghidra"], sudo=True)
-        run(["mv", str(extracted), "/opt/ghidra"], sudo=True)
-        run(["ln", "-sf", "/opt/ghidra/ghidraRun", "/usr/local/bin/ghidra"], sudo=True)
-        run(
-            [
-                "ln",
-                "-sf",
-                "/opt/ghidra/support/analyzeHeadless",
-                "/usr/local/bin/ghidra-analyzeHeadless",
-            ],
-            sudo=True,
-        )
-        run(
-            ["chmod", "+x", "/opt/ghidra/ghidraRun",
-             "/opt/ghidra/support/analyzeHeadless"],
-            sudo=True,
-        )
-    ok("Ghidra installed in /opt/ghidra")
-
-
 def github_token_help() -> None:
     text = f"""
 GitHub MCP token (fine-grained, read-only):
@@ -1592,6 +1557,185 @@ def install_desktop_plus() -> None:
     ok("Desktop Plus installed")
 
 
+def version_parts(value: str) -> tuple[int, ...] | None:
+    """'v2.4.5-1' -> (2, 4, 5); None si no hay números."""
+    value = value.strip().lstrip("vV").split("-", 1)[0]
+    parts: list[int] = []
+    for part in value.split("."):
+        digits = "".join(ch for ch in part if ch.isdigit())
+        if not digits:
+            return None
+        parts.append(int(digits))
+    return tuple(parts) if parts else None
+
+
+def version_at_least(installed: str, latest: str) -> bool:
+    current = version_parts(installed)
+    candidate = version_parts(latest)
+    if current is None or candidate is None:
+        return False
+    size = max(len(current), len(candidate))
+    return current + (0,) * (size - len(current)) >= candidate + (0,) * (
+        size - len(candidate)
+    )
+
+
+def installed_opencode_version() -> str:
+    result = run(
+        ["rpm", "-q", "--qf", "%{VERSION}", "opencode"],
+        check=False,
+        capture=True,
+    )
+    if result.returncode != 0:
+        return ""
+    output = (result.stdout or "").strip()
+    return output.splitlines()[0] if output else ""
+
+
+def opencode_latest_release() -> dict[str, str] | None:
+    """Última release de OpenCode: URL del RPM y su SHA256 verificable."""
+    asset_name = OPENCODE_DESKTOP_ASSETS.get(ARCH)
+    if not asset_name:
+        warn(f"OpenCode: unsupported architecture {ARCH}; skipping")
+        return None
+
+    try:
+        data = fetch_json(
+            f"https://api.github.com/repos/{OPENCODE_REPO}/releases/latest"
+        )
+    except Exception as exc:  # noqa: BLE001 - red, rate limit, etc.
+        warn(f"Could not resolve the latest OpenCode release: {exc}")
+        return None
+    if not isinstance(data, dict) or "assets" not in data:
+        warn("GitHub did not return OpenCode release assets")
+        return None
+
+    assets = [asset for asset in data["assets"] if isinstance(asset, dict)]
+    asset = next((item for item in assets if item.get("name") == asset_name), None)
+    if not asset or not asset.get("browser_download_url"):
+        warn(f"No {asset_name} in the latest OpenCode release")
+        return None
+
+    sha256 = ""
+    sums = next((item for item in assets if item.get("name") == "SHA256SUMS"), None)
+    if sums and sums.get("browser_download_url"):
+        try:
+            for line in fetch_text(sums["browser_download_url"]).splitlines():
+                fields = line.split()
+                if len(fields) >= 2 and fields[1].removeprefix("*") == asset_name:
+                    sha256 = fields[0].strip().lower()
+                    break
+        except Exception as exc:  # noqa: BLE001
+            warn(f"Could not read OpenCode SHA256SUMS: {exc}")
+
+    if not is_sha256(sha256):
+        digest = str(asset.get("digest", ""))
+        if digest.lower().startswith("sha256:"):
+            sha256 = digest.split(":", 1)[1].strip().lower()
+    if not is_sha256(sha256):
+        warn(f"No trustworthy SHA256 for {asset_name}; refusing an unverified install")
+        return None
+
+    return {
+        "tag": str(data.get("tag_name", "")),
+        "asset": asset_name,
+        "url": str(asset["browser_download_url"]),
+        "sha256": sha256,
+    }
+
+
+def opencode_is_running() -> bool:
+    if not have("pgrep"):
+        return False
+    return run(["pgrep", "opencode"], check=False, capture=True).returncode == 0
+
+
+def close_opencode_processes() -> None:
+    """Cierra la GUI y los procesos de OpenCode antes de reemplazar el RPM."""
+    if not have("pkill") or not have("pgrep"):
+        return
+    if not opencode_is_running():
+        dim("No running OpenCode processes to close")
+        return
+
+    run(["pkill", "opencode"], check=False)
+    time.sleep(2)
+    if opencode_is_running():
+        warn("OpenCode did not exit with SIGTERM; forcing it to close")
+        run(["pkill", "-KILL", "opencode"], check=False)
+        time.sleep(1)
+    ok("Closed running OpenCode processes")
+
+
+def confirm_opencode_update(installed: str, latest: str) -> bool:
+    """Pregunta si actualizar y, si hace falta, cerrar OpenCode primero."""
+    if ASSUME_YES:
+        return True
+    if not sys.stdin.isatty():
+        warn(
+            f"Non-interactive shell: skipping the OpenCode update to {latest}. "
+            "Re-run with --yes to apply it."
+        )
+        return False
+    action = (
+        "OpenCode está corriendo. ¿Cerrarlo y actualizar"
+        if opencode_is_running()
+        else "¿Actualizar OpenCode"
+    )
+    try:
+        answer = input(f"{action} {installed} -> {latest}? [y/N] ").strip().lower()
+    except EOFError:
+        answer = ""
+    return answer in ("y", "yes", "s", "si", "sí")
+
+
+def install_opencode_desktop() -> None:
+    """Busca la última release, verifica SHA256 y actualiza el RPM si hace falta."""
+    log("Checking the latest OpenCode desktop release on GitHub")
+    installed = installed_opencode_version()
+    release = opencode_latest_release()
+    if release is None:
+        if installed:
+            warn(f"Keeping installed OpenCode {installed}: release not verified")
+        else:
+            warn("OpenCode desktop was not installed: release not verified")
+        return
+
+    tag = release["tag"]
+    if installed and version_at_least(installed, tag):
+        ok(f"OpenCode {installed} is up to date (latest: {tag})")
+        return
+
+    if installed:
+        if not confirm_opencode_update(installed, tag):
+            dim(f"OpenCode update to {tag} skipped")
+            return
+        log(f"Updating OpenCode {installed} -> {tag}")
+    else:
+        log(f"Installing OpenCode {tag}")
+
+    with tempfile.TemporaryDirectory(prefix="recomp-opencode-") as tmp_name:
+        rpm_path = Path(tmp_name) / release["asset"]
+        try:
+            download(
+                release["url"],
+                rpm_path,
+                timeout=300,
+                expected_sha256=release["sha256"],
+            )
+        except Exception as exc:  # noqa: BLE001
+            err(f"OpenCode download failed: {exc}")
+            warn("Nothing was installed; keeping the previous version")
+            return
+        close_opencode_processes()
+        run(["dnf", "install", "-y", str(rpm_path)], sudo=True)
+
+    if Path("/opt/OpenCode/ai.opencode").is_file():
+        ok(f"OpenCode {tag} installed (SHA256 verified)")
+    else:
+        warn("dnf finished but /opt/OpenCode/ai.opencode is missing")
+
+
 def install_openclaw() -> None:
     """Instala OpenClaw desde los repositorios de Fedora (paquete `openclaw`)."""
     if not INSTALL_OPENCLAW:
@@ -1631,6 +1775,7 @@ def install_workstation() -> None:
         "libsecret",
         "gnome-keyring",
         "zenity",
+        "pinentry-gnome3",
         "mesa-libEGL",
         "mesa-libGLES",
     ]
@@ -1731,8 +1876,10 @@ def install_workstation() -> None:
         if installed:
             ok("Ghidra installed from COPR")
         else:
-            warn("COPR installation failed; trying the official Ghidra ZIP")
-            install_ghidra_tarball()
+            warn(
+                f"Could not install Ghidra from COPR {GHIDRA_COPR}; "
+                "install it manually and re-run"
+            )
 
     if Path("/usr/lib64/ghidra/support/analyzeHeadless").is_file():
         GHIDRA_DIR = "/usr/lib64/ghidra"
@@ -1745,12 +1892,7 @@ def install_workstation() -> None:
         warn(f"Could not verify the Ghidra path; assuming {GHIDRA_DIR}")
     ok(f"Ghidra directory: {GHIDRA_DIR}")
 
-    log("Installing the OpenCode desktop GUI (native RPM)")
-    if Path("/opt/OpenCode/ai.opencode").is_file():
-        ok("OpenCode desktop is already installed")
-    else:
-        run(["dnf", "install", "-y", OPENCODE_DESKTOP_RPM], sudo=True)
-        ok("OpenCode desktop installed at /opt/OpenCode/ai.opencode")
+    install_opencode_desktop()
 
     if WITH_CLI:
         log("Installing the OpenCode terminal CLI")
@@ -1966,10 +2108,13 @@ def dry_run_plan() -> None:
     print("  2. Install a JDK (25, 21 or latest).")
     print("  3. Install nodejs24 + nodejs24-npm.")
     print(
-        f"  4. Enable COPR {GHIDRA_COPR}, install ghidra "
-        "(fallback: official ZIP in /opt/ghidra)."
+        f"  4. Enable COPR {GHIDRA_COPR} and install ghidra from there "
+        "(Fedora does not ship it in the base repositories)."
     )
-    print(f"  5. Install the OpenCode desktop GUI (RPM): {OPENCODE_DESKTOP_RPM}")
+    print(
+        f"  5. Check the latest OpenCode release on GitHub ({OPENCODE_REPO}), "
+        "verify its SHA256SUMS and install/update the desktop RPM."
+    )
     print(
         "  6. "
         + (
@@ -2020,7 +2165,7 @@ def dry_run_plan() -> None:
 def main(argv: list[str] | None = None) -> int:
     global ASSUME_YES, CONFIRM_INSTALL, DRY_RUN, INSTALL_SERVICES
     global UNINSTALL, TOKEN_RESET, INSTALL_GITHUB, WITH_CLI, ARCH, LOG_FILE
-    global OPENCODE_DESKTOP_RPM, INSTALL_OPENCLAW
+    global INSTALL_OPENCLAW
 
     if sys.version_info < (3, 10):
         print("recomp-guide requires Python 3.10 or newer.", file=sys.stderr)
@@ -2054,12 +2199,7 @@ def main(argv: list[str] | None = None) -> int:
         die("dnf is missing. This installer targets Fedora Workstation.")
 
     ARCH = os.uname().machine
-    if ARCH == "aarch64":
-        OPENCODE_DESKTOP_RPM = (
-            "https://opencode.ai/update/api/latest/desktop/opencode/"
-            "opencode-desktop-linux-arm64.rpm"
-        )
-    elif ARCH != "x86_64":
+    if ARCH not in OPENCODE_DESKTOP_ASSETS:
         warn(f"Untested architecture: {ARCH}. Continuing anyway.")
 
     if os.geteuid() == 0:

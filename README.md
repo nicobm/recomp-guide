@@ -130,7 +130,7 @@ Activá la aceleración 3D de Boxes si vas a usar `playtest` o la GUI de Ghidra.
 
 - Fedora Workstation (el instalador detecta qué paquetes ofrece tu release).
 - Python 3.10 o superior. El instalador es **100% Python** y solo usa la biblioteca estándar.
-- `x86_64`. En `aarch64` el RPM de OpenCode cambia de URL; el resto debería funcionar igual.
+- `x86_64`. En `aarch64` cambia el asset del RPM de OpenCode; el resto debería funcionar igual.
 - 8 GB de RAM y 15 GB libres. Ghidra (~750 MB), OpenCode (~790 MB) y OpenClaw (~260 MB)
   son los paquetes más grandes.
 - `sudo`, conexión a internet y los puertos `8082` y `7331` libres.
@@ -188,13 +188,15 @@ instala sin preguntar y con `--no-github` ni pregunta.
 
 1. Paquetes base con `dnf` (sin dependencias débiles): `dnf-plugins-core`, `git`, `curl`,
    `tar`, `unzip`, `procps-ng`, `python3`, `uv`, `libsecret`, `gnome-keyring`, `zenity`,
-   `nodejs22`, `nodejs22-npm` (si están disponibles; si no, `nodejs` y `npm`),
+   `pinentry-gnome3`, `nodejs22`, `nodejs22-npm` (si están disponibles; si no, `nodejs` y `npm`),
    `mesa-libEGL`, `mesa-libGLES`. Si un paquete no existe en tu release, se omite con un
    aviso en vez de abortar la instalación.
 2. JDK 25 (o 21 si tu release no tiene 25).
 3. `nodejs24` + `nodejs24-npm`.
-4. Ghidra desde COPR `davidgf/ghidra`; si falla, baja el ZIP oficial a `/opt/ghidra`.
-5. OpenCode Desktop desde el RPM oficial.
+4. Ghidra desde COPR `davidgf/ghidra` (Fedora no lo empaqueta en los repositorios base).
+5. OpenCode Desktop desde la última release de GitHub `anomalyco/opencode`, verificando el
+   `SHA256SUMS` de esa release antes de instalar o actualizar el RPM (tampoco está en los
+   repos base de Fedora).
 6. `mcp-proxy`, `rea-agents` + el skill de REA, y `romdevtools`.
 7. `github-mcp-server` en modo read-only y el lanzador `recomp-start-github`.
 8. `~/.config/opencode/opencode.json` con rea, romdev y github.
@@ -231,8 +233,9 @@ rpm -q ghidra
 ls /usr/lib64/ghidra/support/analyzeHeadless
 ```
 
-Si COPR no tiene una compilación para tu release, `run.py` baja el ZIP oficial y lo deja en
-`/opt/ghidra` con enlaces en `/usr/local/bin`.
+Ghidra **no está en los repositorios base de Fedora**: el único origen automático es el COPR
+`davidgf/ghidra`. Si el COPR no tiene una compilación para tu release, `run.py` avisa y sigue;
+no hay fallback a un ZIP. En ese caso instalalo a mano y volvé a correr el instalador.
 
 #### 6.2 Node 24, uv y bibliotecas
 
@@ -254,13 +257,37 @@ existen. `run.py` decide esto solo.
 
 #### 6.3 OpenCode Desktop (GUI)
 
+OpenCode **no está empaquetado en los repositorios de Fedora** (ni `fedora` ni `updates`).
+`run.py` consulta la última release de
+[`anomalyco/opencode`](https://github.com/anomalyco/opencode/releases), elige el asset según
+la arquitectura (`opencode-desktop-linux-x86_64.rpm` o `...-aarch64.rpm`), baja el
+`SHA256SUMS` de esa misma release y verifica el hash antes de instalar o actualizar:
+
 ```bash
-sudo dnf install -y \
-  https://opencode.ai/update/api/latest/desktop/opencode/opencode-desktop-linux-x86_64.rpm
+TAG=$(curl -fsSL https://api.github.com/repos/anomalyco/opencode/releases/latest \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')
+ASSET=opencode-desktop-linux-x86_64.rpm
+BASE=https://github.com/anomalyco/opencode/releases/download/$TAG
+
+curl -fLO "$BASE/$ASSET"
+curl -fLO "$BASE/SHA256SUMS"
+sha256sum -c SHA256SUMS --ignore-missing
+sudo dnf install -y "./$ASSET"
 
 # Abrila desde el menú (OpenCode) o directamente:
 /opt/OpenCode/ai.opencode
 ```
+
+Si ya hay una versión instalada, `run.py` compara `rpm -q --qf '%{VERSION}' opencode` con el
+tag de la release. Cuando hay una versión nueva, **pregunta** antes de tocarla:
+
+```text
+OpenCode está corriendo. ¿Cerrarlo y actualizar 2.4.4 -> v2.4.5? [y/N]
+```
+
+Si respondés que sí, descarga y verifica el RPM, ejecuta `pkill opencode`, espera a que la GUI
+y sus procesos terminen (si hace falta, fuerza el cierre) y recién ahí hace `dnf install`. Con
+`--yes` no pregunta; en una shell no interactiva omite la actualización para no cortar nada.
 
 > **GUI, no CLI:** `https://opencode.ai/v2/install` instala el CLI/TUI. La aplicación de
 > escritorio es el RPM. Si querés los dos, usá `python3 run.py --with-cli`.
@@ -532,7 +559,7 @@ python3 run.py --uninstall
 | 1 | `rpm -q ghidra` | `ghidra-12.x` |
 | 2 | `test -x /usr/lib64/ghidra/support/analyzeHeadless` | código 0 |
 | 3 | `node-24 --version` | `v24.x` |
-| 4 | `test -x /opt/OpenCode/ai.opencode` | código 0 |
+| 4 | `test -x /opt/OpenCode/ai.opencode && rpm -q opencode` | código 0 y versión `2.4.x` |
 | 5 | `systemctl --user status recomp-mcp recomp-romdev` | `active (running)` |
 | 6 | `~/.local/bin/recomp-doctor` | todo `ready` (`openclaw: ready (2026.5.7)`) |
 | 7 | `command -v openclaw && rpm -q openclaw` | `/usr/bin/openclaw` y `openclaw-...` |
@@ -602,6 +629,8 @@ fallo. Corré `/reload` o cerrá y volvé a abrir la app con los servicios ya ac
 | `romdev` arranca con Node 22 | Shebang `#!/usr/bin/env node` | Usá `romdev-server`, que llama a `/usr/bin/node-24` |
 | `address already in use` | Otro proceso ocupa 8082/7331 | `ss -ltnp \| grep 8082` y cerrá el proceso |
 | `ghidra: command not found` | El COPR no pone un wrapper en PATH | Usá `/usr/lib64/ghidra/ghidraRun` o `/usr/lib64/ghidra/support/analyzeHeadless` |
+| `dnf` no encuentra `ghidra` | Fedora no lo empaqueta en los repos base | Habilitá el COPR: `sudo dnf copr enable -y davidgf/ghidra && sudo dnf install ghidra` |
+| `dnf` no encuentra `opencode` | Fedora no lo empaqueta en los repos base | Es esperable: `run.py` instala el RPM de la última release de GitHub `anomalyco/opencode` |
 | dnf avisa `checksum doesn't match` en un mirror | Mirror desincronizado | Reintentá; si persiste, cambiá de mirror |
 | `run.py` queda en “Selecting a JDK” | Un repo de terceros (por ejemplo `ladybird`) pide importar una clave GPG y `dnf` espera una confirmación que el script ocultaba | Ya está corregido (`dnf info </dev/null`); si persiste, deshabilitá ese repo con `sudo dnf config-manager setopt <repo>.enabled=0` o importá su clave |
 | La GUI no abre | Falta una biblioteca del sistema | Ejecutá `/opt/OpenCode/ai.opencode` en una terminal y leé el error |
@@ -671,7 +700,8 @@ durante la instalación, en tu terminal; el agente nunca la ve.
 
 | Tarea | Cómo hacerlo |
 | --- | --- |
-| Actualizar Ghidra / OpenCode | `sudo dnf upgrade --refresh ghidra`; reinstalá el RPM de OpenCode Desktop |
+| Actualizar Ghidra | `sudo dnf upgrade --refresh ghidra` |
+| Actualizar OpenCode | `python3 run.py`: busca la última release, verifica su SHA256 y pregunta si cerrar OpenCode y actualizar |
 | Actualizar mcp-proxy | `uv tool upgrade mcp-proxy` |
 | Actualizar REA | `npm update -g rea-agents` |
 | Actualizar romdev | `npm-24 update -g romdevtools` |
