@@ -12,7 +12,7 @@ Usage:
     ./run.py --yes            # do not ask for confirmation
     ./run.py --no-services    # do not install the systemd user services
     ./run.py --with-cli       # also install the OpenCode terminal CLI
-    ./run.py --no-openclaw    # do not install the OpenClaw AppImage
+    ./run.py --no-openclaw    # do not install OpenClaw from Fedora
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-SCRIPT_VERSION = "3.3.0"
+SCRIPT_VERSION = "3.3.1"
 REPO_URL = "https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL = "https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.py"
 OPENCODE_DESKTOP_RPM = (
@@ -42,10 +42,6 @@ OPENCODE_DESKTOP_RPM = (
     "opencode-desktop-linux-x86_64.rpm"
 )
 OPENCODE_CLI_INSTALL = "https://opencode.ai/v2/install"
-# OpenClaw: en cada corrida se consulta /releases/latest y se baja el AppImage
-# con el SHA256 publicado por la release; nunca hay una URL fija de versión.
-OPENCLAW_REPO = "openclaw/openclaw"
-OPENCLAW_APPIMAGE = "OpenClaw.AppImage"
 GHIDRA_COPR = "davidgf/ghidra"
 GITHUB_MCP_REPO = "github/github-mcp-server"
 GITHUB_MCP_TOOLSETS = "repos,issues,pull_requests"
@@ -65,7 +61,6 @@ BIN_DIR = HOME / ".local" / "bin"
 CACHE_DIR = HOME / ".cache" / "recomp-guide"
 CONFIG_DIR = HOME / ".config" / "recomp-guide"
 OPENCODE_CONFIG = HOME / ".config" / "opencode" / "opencode.json"
-OPENCLAW_STATE = CONFIG_DIR / "openclaw-release.json"
 NPM_GLOBAL = HOME / ".npm-global"
 
 # Filled in by main().
@@ -292,35 +287,142 @@ def write_executable(path: Path, content: str) -> None:
     path.chmod(0o755)
 
 
+SUDO_ASKPASS_SCRIPT = '''#!/usr/bin/env python3
+"""recomp-guide sudo askpass: pide la contraseña en un diálogo gráfico."""
+
+import shutil
+import subprocess
+import sys
+
+prompt = sys.argv[1] if len(sys.argv) > 1 else "recomp-guide necesita sudo"
+
+
+def unescape(data):
+    out = []
+    i = 0
+    while i < len(data):
+        if data[i] == "%" and i + 2 < len(data):
+            try:
+                out.append(chr(int(data[i + 1:i + 3], 16)))
+                i += 3
+                continue
+            except ValueError:
+                pass
+        out.append(data[i])
+        i += 1
+    return "".join(out)
+
+
+def assuan_escape(text):
+    return text.replace("%", "%25").replace("\\n", "%0A").replace("\\r", "%0D")
+
+
+def run_gui(argv, input_text=None):
+    try:
+        result = subprocess.run(
+            argv, input=input_text, capture_output=True, text=True,
+            timeout=300, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result
+
+
+def ask_zenity():
+    exe = shutil.which("zenity")
+    if not exe:
+        return None
+    result = run_gui([exe, "--password", "--title=recomp-guide"])
+    if result and result.returncode == 0 and result.stdout:
+        return result.stdout.rstrip("\\n")
+    return None
+
+
+def ask_pinentry():
+    exe = shutil.which("pinentry-gnome3") or shutil.which("pinentry")
+    if not exe:
+        return None
+    commands = (
+        "SETTITLE recomp-guide\\n"
+        "SETDESC " + assuan_escape(prompt) + "\\n"
+        "SETPROMPT Contraseña:\\n"
+        "GETPIN\\n"
+        "BYE\\n"
+    )
+    result = run_gui([exe], input_text=commands)
+    if not result:
+        return None
+    for line in result.stdout.splitlines():
+        if line.startswith("D "):
+            return unescape(line[2:])
+    return None
+
+
+def ask_kdialog():
+    exe = shutil.which("kdialog")
+    if not exe:
+        return None
+    result = run_gui([exe, "--password", prompt])
+    if result and result.returncode == 0 and result.stdout:
+        return result.stdout.rstrip("\\n")
+    return None
+
+
+if shutil.which("zenity"):
+    secret = ask_zenity()
+elif shutil.which("pinentry-gnome3") or shutil.which("pinentry"):
+    secret = ask_pinentry()
+elif shutil.which("kdialog"):
+    secret = ask_kdialog()
+else:
+    secret = None
+
+if secret:
+    print(secret)
+    raise SystemExit(0)
+
+print(
+    "recomp-guide: no hay zenity, pinentry-gnome3 ni kdialog para "
+    "pedir la contraseña.",
+    file=sys.stderr,
+)
+raise SystemExit(1)
+'''
+
+
+def configure_sudo_gui() -> None:
+    """Hace que sudo pida la contraseña con un diálogo gráfico."""
+    global SUDO
+    tools = ("zenity", "pinentry-gnome3", "pinentry", "kdialog")
+    if not any(have(tool) for tool in tools):
+        dim("No graphical password helper found; sudo will ask in the terminal")
+        return
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        dim("No graphical session detected; sudo will ask in the terminal")
+        return
+    helper = CACHE_DIR / "sudo-askpass"
+    write_executable(helper, SUDO_ASKPASS_SCRIPT)
+    os.environ["SUDO_ASKPASS"] = str(helper)
+    SUDO = ["sudo", "-A"]
+    ok("sudo will ask for the password with a graphical dialog")
+
+
 def download(
     url: str,
     destination: Path,
     *,
     timeout: int = 180,
     retries: int = 3,
-    expected_sha256: str = "",
 ) -> None:
-    """Descarga un archivo; si se da un SHA256, lo verifica mientras baja."""
     last_error: Exception | None = None
     for attempt in range(1, retries + 1):
         try:
             request = urllib.request.Request(
                 url, headers={"User-Agent": f"recomp-guide/{SCRIPT_VERSION}"}
             )
-            digest = hashlib.sha256()
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 with destination.open("wb") as handle:
-                    while True:
-                        chunk = response.read(1024 * 1024)
-                        if not chunk:
-                            break
-                        handle.write(chunk)
-                        digest.update(chunk)
-            actual = digest.hexdigest()
-            if expected_sha256 and actual.lower() != expected_sha256.lower():
-                raise RuntimeError(
-                    f"SHA256 mismatch for {url}: expected {expected_sha256}, got {actual}"
-                )
+                    shutil.copyfileobj(response, handle)
             return
         except Exception as exc:  # noqa: BLE001 - retry any network error
             last_error = exc
@@ -339,26 +441,6 @@ def fetch_json(url: str, *, timeout: int = 30) -> object:
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.load(response)
-
-
-def fetch_text(url: str, *, timeout: int = 30) -> str:
-    request = urllib.request.Request(
-        url, headers={"User-Agent": f"recomp-guide/{SCRIPT_VERSION}"}
-    )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return response.read().decode("utf-8", "replace")
-
-
-def is_sha256(value: str) -> bool:
-    return len(value) == 64 and all(c in "0123456789abcdefABCDEF" for c in value)
-
-
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 # ---------------------------------------------------------------------------
@@ -854,19 +936,20 @@ def main():
     print("  mcp-proxy:    %s" % version(str(HOME / ".local/bin/mcp-proxy"), "--version"))
     romdev = HOME / ".local/bin/romdev-server"
     print("  romdev:       %s" % ("ready" if os.access(romdev, os.X_OK) else "missing"))
-    openclaw = HOME / ".local/bin/openclaw"
-    openclaw_tag = ""
-    try:
-        state = json.loads(
-            (HOME / ".config/recomp-guide/openclaw-release.json").read_text(
-                encoding="utf-8"
+    openclaw = shutil.which("openclaw")
+    openclaw_label = "missing"
+    if openclaw:
+        openclaw_label = "ready"
+        try:
+            rpm = subprocess.run(
+                ["rpm", "-q", "--qf", "%{VERSION}", "openclaw"],
+                capture_output=True, text=True, timeout=10, check=False,
             )
-        )
-        openclaw_tag = state.get("tag", "")
-    except (OSError, ValueError, AttributeError):
-        pass
-    label = "ready" if os.access(openclaw, os.X_OK) else "missing"
-    print("  openclaw:     %s%s" % (label, " (%s)" % openclaw_tag if openclaw_tag else ""))
+            if rpm.returncode == 0 and rpm.stdout.strip():
+                openclaw_label += " (%s)" % rpm.stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            pass
+    print("  openclaw:     %s" % openclaw_label)
     github = HOME / ".local/bin/github-mcp-server"
     print("  github-mcp:   %s" % ("ready" if os.access(github, os.X_OK) else "missing"))
     secret_tool = shutil.which("secret-tool")
@@ -1414,7 +1497,7 @@ def setup_github_mcp() -> None:
                 ok(f"migrated and removed plaintext file {env_file}")
         else:
             warn("GNOME Keyring is unavailable; token was not stored.")
-            warn("  Install libsecret-tools, unlock the keyring and re-run run.py.")
+            warn("  Install libsecret, unlock the keyring and re-run run.py.")
             if migrated:
                 warn(f"  The old plaintext file was kept: {env_file}")
     else:
@@ -1503,200 +1586,32 @@ def install_desktop_plus() -> None:
             "gpgkey=https://gpg.desktop-plus.org/public.key\n"
         )
         run(["tee", str(repo_file)], sudo=True, input_text=content)
-    run(["dnf", "check-update", "--refresh"], sudo=True, check=False)
+    run(["dnf", "check-update", "--refresh", "-y"], sudo=True, check=False)
     run(["dnf", "install", "-y", "desktop-plus"], sudo=True)
     ok("Desktop Plus installed")
 
 
-def write_openclaw_launcher() -> None:
-    """Crea el lanzador y la entrada del menú para el AppImage de OpenClaw."""
-    appimage = BIN_DIR / OPENCLAW_APPIMAGE
-    write_executable(
-        BIN_DIR / "openclaw",
-        f"""\
-#!/bin/sh
-# Launcher para el AppImage de OpenClaw instalado por recomp-guide.
-APPIMAGE="{appimage}"
-if [ ! -x "$APPIMAGE" ]; then
-    echo "openclaw: falta $APPIMAGE (corré python3 run.py)" >&2
-    exit 1
-fi
-# Los AppImage necesitan FUSE. Si no está disponible, el runtime mismo puede
-# extraer el bundle a un temporal y correrlo igual.
-if [ -e /dev/fuse ] && command -v fusermount >/dev/null 2>&1; then
-    exec "$APPIMAGE" "$@"
-fi
-exec "$APPIMAGE" --appimage-extract-and-run "$@"
-""",
-    )
-    write_file(
-        HOME / ".local" / "share" / "applications" / "openclaw.desktop",
-        "[Desktop Entry]\n"
-        "Type=Application\n"
-        "Name=OpenClaw\n"
-        f"Exec={BIN_DIR / 'openclaw'}\n"
-        "Terminal=false\n"
-        "Categories=Development;\n",
-    )
-    ok(f"openclaw launcher and desktop entry ready ({appimage})")
-
-
-def openclaw_arch_suffix() -> str:
-    return {"x86_64": "amd64", "aarch64": "arm64"}.get(ARCH, "amd64")
-
-
-def openclaw_release() -> dict[str, str] | None:
-    """Última release de GitHub: URL del AppImage y su SHA256 verificable."""
-    try:
-        data = fetch_json(
-            f"https://api.github.com/repos/{OPENCLAW_REPO}/releases/latest"
-        )
-    except Exception as exc:  # noqa: BLE001 - red, rate limit, etc.
-        warn(f"Could not check OpenClaw releases on GitHub: {exc}")
-        return None
-    if not isinstance(data, dict) or "assets" not in data:
-        warn(
-            "GitHub did not return OpenClaw release assets: "
-            f"{data.get('message', 'unexpected response') if isinstance(data, dict) else 'unexpected response'}"
-        )
-        return None
-
-    assets = [a for a in data["assets"] if isinstance(a, dict)]
-    suffix = openclaw_arch_suffix()
-    asset = next(
-        (
-            a
-            for a in assets
-            if str(a.get("name", "")).startswith("OpenClaw-")
-            and str(a.get("name", "")).endswith(f"-{suffix}.AppImage")
-        ),
-        None,
-    )
-    if not asset or not asset.get("browser_download_url"):
-        warn(f"No {suffix} AppImage in the latest OpenClaw release")
-        return None
-    name = str(asset["name"])
-    sha256 = ""
-
-    # Fuente preferida: SHA256SUMS.publicado junto al binario en la release.
-    sums = next(
-        (a for a in assets if a.get("name") == "SHA256SUMS.linux-app.txt"), None
-    )
-    if sums and sums.get("browser_download_url"):
-        try:
-            for line in fetch_text(sums["browser_download_url"]).splitlines():
-                fields = line.split()
-                if len(fields) >= 2 and fields[1].removeprefix("./") == name:
-                    sha256 = fields[0].strip().lower()
-                    break
-        except Exception as exc:  # noqa: BLE001
-            warn(f"Could not read OpenClaw SHA256SUMS: {exc}")
-
-    # Respaldo: el digest sha256 que la API de GitHub publica para el asset.
-    if not is_sha256(sha256):
-        digest = str(asset.get("digest", ""))
-        if digest.lower().startswith("sha256:"):
-            sha256 = digest.split(":", 1)[1].strip().lower()
-    if not is_sha256(sha256):
-        warn(f"No trustworthy SHA256 for {name}; refusing an unverified install")
-        return None
-
-    return {
-        "tag": str(data.get("tag_name", "")),
-        "name": name,
-        "url": str(asset["browser_download_url"]),
-        "sha256": sha256,
-    }
-
-
-def read_openclaw_state() -> dict[str, str]:
-    try:
-        data = json.loads(OPENCLAW_STATE.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-def write_openclaw_state(release: dict[str, str]) -> None:
-    atomic_write_json(
-        OPENCLAW_STATE,
-        {
-            "tag": release["tag"],
-            "asset": release["name"],
-            "sha256": release["sha256"],
-            "arch": ARCH,
-            "checked_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-        },
-    )
-
-
 def install_openclaw() -> None:
-    """Chequea la última release siempre; instala sólo con SHA256 verificado."""
+    """Instala OpenClaw desde los repositorios de Fedora (paquete `openclaw`)."""
     if not INSTALL_OPENCLAW:
         dim("OpenClaw skipped (--no-openclaw).")
         return
 
-    log("Checking the latest OpenClaw release on GitHub")
-    BIN_DIR.mkdir(parents=True, exist_ok=True)
-    destination = BIN_DIR / OPENCLAW_APPIMAGE
-    state = read_openclaw_state()
-    installed_sha = ""
-    if destination.is_file() and destination.stat().st_size > 0:
-        if not os.access(destination, os.X_OK):
-            destination.chmod(0o755)
-        installed_sha = sha256_file(destination)
-
-    release = openclaw_release()
-    if release is None:
-        if installed_sha:
-            recorded = str(state.get("sha256", "")).lower()
-            if recorded and recorded != installed_sha:
-                err("Installed OpenClaw does not match its recorded SHA256")
-                warn("Keeping the file as-is; re-run when GitHub is reachable")
-            else:
-                ok(f"Keeping OpenClaw {state.get('tag', '(unknown)')}: GitHub check failed")
-            write_openclaw_launcher()
-        else:
-            warn("OpenClaw not installed: could not verify the latest release on GitHub")
-            warn("Nothing was downloaded. Re-run python3 run.py when the network is back.")
+    log("Installing OpenClaw from Fedora repositories")
+    if have("openclaw"):
+        ok("OpenClaw already installed")
         return
-
-    tag, sha256 = release["tag"], release["sha256"]
-    up_to_date = (
-        state.get("tag") == tag
-        and str(state.get("sha256", "")).lower() == sha256
-        and installed_sha == sha256
+    if not pkg_available("openclaw"):
+        warn("OpenClaw is not available in the enabled Fedora repositories")
+        return
+    run(
+        ["dnf", "install", "-y", "--setopt=install_weak_deps=False", "openclaw"],
+        sudo=True,
     )
-    if up_to_date:
-        ok(f"OpenClaw {tag} is up to date (SHA256 verified)")
-        write_openclaw_launcher()
-        return
-
-    log(f"Installing OpenClaw {tag} ({release['name']})")
-    temporary = destination.with_name(destination.name + ".part")
-    try:
-        download(release["url"], temporary, expected_sha256=sha256)
-        temporary.chmod(0o755)
-        os.replace(temporary, destination)
-    except Exception as exc:  # noqa: BLE001
-        err(f"OpenClaw install failed: {exc}")
-        warn("The unverified download was discarded; keeping the previous version")
-        if installed_sha:
-            write_openclaw_launcher()
-        return
-    finally:
-        if temporary.exists():
-            temporary.unlink()
-
-    write_openclaw_state(release)
-    if not have("fusermount") and pkg_available("fuse"):
-        run(
-            ["dnf", "install", "-y", "--setopt=install_weak_deps=False", "fuse"],
-            sudo=True,
-            check=False,
-        )
-    write_openclaw_launcher()
-    ok(f"OpenClaw {tag} installed and SHA256 verified")
+    if have("openclaw"):
+        ok("OpenClaw installed")
+    else:
+        warn("dnf finished but `openclaw` is not in PATH")
 
 
 def install_workstation() -> None:
@@ -1712,29 +1627,40 @@ def install_workstation() -> None:
         "procps-ng",
         "python3",
         "uv",
-        "libsecret-tools",
+        "libsecret",
         "gnome-keyring",
+        "zenity",
         "mesa-libEGL",
         "mesa-libGLES",
     ]
     if have("node") and have("npm"):
         dim("Node.js and npm are already installed; skipping dnf Node packages")
     elif pkg_available("nodejs22") and pkg_available("nodejs22-npm"):
-        # Fedora 45+: the `nodejs` meta-package conflicts with nodejs22-bin,
-        # which already provides the unversioned node/npm symlinks.
+        # En Fedora reciente el metapaquete `nodejs` puede chocar con
+        # nodejs22-bin, que ya provee los symlinks node/npm sin versión.
         base_packages.extend(["nodejs22", "nodejs22-npm"])
     else:
         base_packages.extend(["nodejs", "npm"])
-    run(
-        [
-            "dnf",
-            "install",
-            "-y",
-            "--setopt=install_weak_deps=False",
-            *base_packages,
-        ],
-        sudo=True,
-    )
+
+    # Un paquete renombrado o ausente en la release de turno no debe abortar
+    # toda la instalación: se omite con un aviso y se sigue.
+    available: list[str] = []
+    unavailable: list[str] = []
+    for package in base_packages:
+        (available if pkg_available(package) else unavailable).append(package)
+    if unavailable:
+        warn("Not available in this Fedora release, skipping: " + ", ".join(unavailable))
+    if available:
+        run(
+            [
+                "dnf",
+                "install",
+                "-y",
+                "--setopt=install_weak_deps=False",
+                *available,
+            ],
+            sudo=True,
+        )
 
     install_desktop_plus()
     install_openclaw()
@@ -2007,7 +1933,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--no-openclaw",
         action="store_true",
-        help="do not install the OpenClaw AppImage",
+        help="do not install OpenClaw from Fedora",
     )
     parser.add_argument(
         "--version", action="version", version=f"recomp-guide {SCRIPT_VERSION}"
@@ -2032,7 +1958,7 @@ def dry_run_plan() -> None:
     print("Plan for Fedora Workstation:")
     print(
         "  1. Install dnf-plugins-core, git, curl, tar, unzip, procps-ng, "
-        "python3, uv,\n     libsecret-tools, gnome-keyring, "
+        "python3, uv,\n     libsecret, gnome-keyring, zenity, "
         "Node 22 (nodejs22 + nodejs22-npm when available),\n     "
         "mesa-libEGL and mesa-libGLES (without weak dependencies)."
     )
@@ -2083,10 +2009,9 @@ def dry_run_plan() -> None:
     print(
         " 15. "
         + (
-            "Check the latest OpenClaw release on GitHub, verify its published "
-            "SHA256 and install/update ~/.local/bin/" + OPENCLAW_APPIMAGE + "."
+            "Install OpenClaw from the Fedora repositories (dnf install openclaw)."
             if INSTALL_OPENCLAW
-            else "Skip the OpenClaw AppImage (--no-openclaw)."
+            else "Skip OpenClaw (--no-openclaw)."
         )
     )
 
@@ -2146,6 +2071,7 @@ def main(argv: list[str] | None = None) -> int:
     LOG_FILE = CACHE_DIR / time.strftime("install-%Y%m%d-%H%M%S.log")
     tee = Tee(LOG_FILE)
     try:
+        configure_sudo_gui()
         return _main(os_release)
     except KeyboardInterrupt:
         print()
