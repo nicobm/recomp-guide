@@ -12,6 +12,7 @@ Usage:
     ./run.py --yes            # do not ask for confirmation
     ./run.py --no-services    # do not install the systemd user services
     ./run.py --with-cli       # also install the OpenCode terminal CLI
+    ./run.py --no-openclaw    # do not install the OpenClaw AppImage
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-SCRIPT_VERSION = "3.1.0"
+SCRIPT_VERSION = "3.3.0"
 REPO_URL = "https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL = "https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.py"
 OPENCODE_DESKTOP_RPM = (
@@ -41,6 +42,10 @@ OPENCODE_DESKTOP_RPM = (
     "opencode-desktop-linux-x86_64.rpm"
 )
 OPENCODE_CLI_INSTALL = "https://opencode.ai/v2/install"
+# OpenClaw: en cada corrida se consulta /releases/latest y se baja el AppImage
+# con el SHA256 publicado por la release; nunca hay una URL fija de versión.
+OPENCLAW_REPO = "openclaw/openclaw"
+OPENCLAW_APPIMAGE = "OpenClaw.AppImage"
 GHIDRA_COPR = "davidgf/ghidra"
 GITHUB_MCP_REPO = "github/github-mcp-server"
 GITHUB_MCP_TOOLSETS = "repos,issues,pull_requests"
@@ -60,6 +65,7 @@ BIN_DIR = HOME / ".local" / "bin"
 CACHE_DIR = HOME / ".cache" / "recomp-guide"
 CONFIG_DIR = HOME / ".config" / "recomp-guide"
 OPENCODE_CONFIG = HOME / ".config" / "opencode" / "opencode.json"
+OPENCLAW_STATE = CONFIG_DIR / "openclaw-release.json"
 NPM_GLOBAL = HOME / ".npm-global"
 
 # Filled in by main().
@@ -70,6 +76,7 @@ INSTALL_SERVICES = True
 UNINSTALL = False
 TOKEN_RESET = False
 INSTALL_GITHUB = True
+INSTALL_OPENCLAW = True
 # install | update | uninstall | skip
 GITHUB_ACTION = "skip"
 WITH_CLI = False
@@ -291,16 +298,29 @@ def download(
     *,
     timeout: int = 180,
     retries: int = 3,
+    expected_sha256: str = "",
 ) -> None:
+    """Descarga un archivo; si se da un SHA256, lo verifica mientras baja."""
     last_error: Exception | None = None
     for attempt in range(1, retries + 1):
         try:
             request = urllib.request.Request(
                 url, headers={"User-Agent": f"recomp-guide/{SCRIPT_VERSION}"}
             )
+            digest = hashlib.sha256()
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 with destination.open("wb") as handle:
-                    shutil.copyfileobj(response, handle)
+                    while True:
+                        chunk = response.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        handle.write(chunk)
+                        digest.update(chunk)
+            actual = digest.hexdigest()
+            if expected_sha256 and actual.lower() != expected_sha256.lower():
+                raise RuntimeError(
+                    f"SHA256 mismatch for {url}: expected {expected_sha256}, got {actual}"
+                )
             return
         except Exception as exc:  # noqa: BLE001 - retry any network error
             last_error = exc
@@ -319,6 +339,26 @@ def fetch_json(url: str, *, timeout: int = 30) -> object:
     )
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.load(response)
+
+
+def fetch_text(url: str, *, timeout: int = 30) -> str:
+    request = urllib.request.Request(
+        url, headers={"User-Agent": f"recomp-guide/{SCRIPT_VERSION}"}
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return response.read().decode("utf-8", "replace")
+
+
+def is_sha256(value: str) -> bool:
+    return len(value) == 64 and all(c in "0123456789abcdefABCDEF" for c in value)
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 # ---------------------------------------------------------------------------
@@ -814,6 +854,19 @@ def main():
     print("  mcp-proxy:    %s" % version(str(HOME / ".local/bin/mcp-proxy"), "--version"))
     romdev = HOME / ".local/bin/romdev-server"
     print("  romdev:       %s" % ("ready" if os.access(romdev, os.X_OK) else "missing"))
+    openclaw = HOME / ".local/bin/openclaw"
+    openclaw_tag = ""
+    try:
+        state = json.loads(
+            (HOME / ".config/recomp-guide/openclaw-release.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        openclaw_tag = state.get("tag", "")
+    except (OSError, ValueError, AttributeError):
+        pass
+    label = "ready" if os.access(openclaw, os.X_OK) else "missing"
+    print("  openclaw:     %s%s" % (label, " (%s)" % openclaw_tag if openclaw_tag else ""))
     github = HOME / ".local/bin/github-mcp-server"
     print("  github-mcp:   %s" % ("ready" if os.access(github, os.X_OK) else "missing"))
     secret_tool = shutil.which("secret-tool")
@@ -1455,6 +1508,197 @@ def install_desktop_plus() -> None:
     ok("Desktop Plus installed")
 
 
+def write_openclaw_launcher() -> None:
+    """Crea el lanzador y la entrada del menú para el AppImage de OpenClaw."""
+    appimage = BIN_DIR / OPENCLAW_APPIMAGE
+    write_executable(
+        BIN_DIR / "openclaw",
+        f"""\
+#!/bin/sh
+# Launcher para el AppImage de OpenClaw instalado por recomp-guide.
+APPIMAGE="{appimage}"
+if [ ! -x "$APPIMAGE" ]; then
+    echo "openclaw: falta $APPIMAGE (corré python3 run.py)" >&2
+    exit 1
+fi
+# Los AppImage necesitan FUSE. Si no está disponible, el runtime mismo puede
+# extraer el bundle a un temporal y correrlo igual.
+if [ -e /dev/fuse ] && command -v fusermount >/dev/null 2>&1; then
+    exec "$APPIMAGE" "$@"
+fi
+exec "$APPIMAGE" --appimage-extract-and-run "$@"
+""",
+    )
+    write_file(
+        HOME / ".local" / "share" / "applications" / "openclaw.desktop",
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=OpenClaw\n"
+        f"Exec={BIN_DIR / 'openclaw'}\n"
+        "Terminal=false\n"
+        "Categories=Development;\n",
+    )
+    ok(f"openclaw launcher and desktop entry ready ({appimage})")
+
+
+def openclaw_arch_suffix() -> str:
+    return {"x86_64": "amd64", "aarch64": "arm64"}.get(ARCH, "amd64")
+
+
+def openclaw_release() -> dict[str, str] | None:
+    """Última release de GitHub: URL del AppImage y su SHA256 verificable."""
+    try:
+        data = fetch_json(
+            f"https://api.github.com/repos/{OPENCLAW_REPO}/releases/latest"
+        )
+    except Exception as exc:  # noqa: BLE001 - red, rate limit, etc.
+        warn(f"Could not check OpenClaw releases on GitHub: {exc}")
+        return None
+    if not isinstance(data, dict) or "assets" not in data:
+        warn(
+            "GitHub did not return OpenClaw release assets: "
+            f"{data.get('message', 'unexpected response') if isinstance(data, dict) else 'unexpected response'}"
+        )
+        return None
+
+    assets = [a for a in data["assets"] if isinstance(a, dict)]
+    suffix = openclaw_arch_suffix()
+    asset = next(
+        (
+            a
+            for a in assets
+            if str(a.get("name", "")).startswith("OpenClaw-")
+            and str(a.get("name", "")).endswith(f"-{suffix}.AppImage")
+        ),
+        None,
+    )
+    if not asset or not asset.get("browser_download_url"):
+        warn(f"No {suffix} AppImage in the latest OpenClaw release")
+        return None
+    name = str(asset["name"])
+    sha256 = ""
+
+    # Fuente preferida: SHA256SUMS.publicado junto al binario en la release.
+    sums = next(
+        (a for a in assets if a.get("name") == "SHA256SUMS.linux-app.txt"), None
+    )
+    if sums and sums.get("browser_download_url"):
+        try:
+            for line in fetch_text(sums["browser_download_url"]).splitlines():
+                fields = line.split()
+                if len(fields) >= 2 and fields[1].removeprefix("./") == name:
+                    sha256 = fields[0].strip().lower()
+                    break
+        except Exception as exc:  # noqa: BLE001
+            warn(f"Could not read OpenClaw SHA256SUMS: {exc}")
+
+    # Respaldo: el digest sha256 que la API de GitHub publica para el asset.
+    if not is_sha256(sha256):
+        digest = str(asset.get("digest", ""))
+        if digest.lower().startswith("sha256:"):
+            sha256 = digest.split(":", 1)[1].strip().lower()
+    if not is_sha256(sha256):
+        warn(f"No trustworthy SHA256 for {name}; refusing an unverified install")
+        return None
+
+    return {
+        "tag": str(data.get("tag_name", "")),
+        "name": name,
+        "url": str(asset["browser_download_url"]),
+        "sha256": sha256,
+    }
+
+
+def read_openclaw_state() -> dict[str, str]:
+    try:
+        data = json.loads(OPENCLAW_STATE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_openclaw_state(release: dict[str, str]) -> None:
+    atomic_write_json(
+        OPENCLAW_STATE,
+        {
+            "tag": release["tag"],
+            "asset": release["name"],
+            "sha256": release["sha256"],
+            "arch": ARCH,
+            "checked_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        },
+    )
+
+
+def install_openclaw() -> None:
+    """Chequea la última release siempre; instala sólo con SHA256 verificado."""
+    if not INSTALL_OPENCLAW:
+        dim("OpenClaw skipped (--no-openclaw).")
+        return
+
+    log("Checking the latest OpenClaw release on GitHub")
+    BIN_DIR.mkdir(parents=True, exist_ok=True)
+    destination = BIN_DIR / OPENCLAW_APPIMAGE
+    state = read_openclaw_state()
+    installed_sha = ""
+    if destination.is_file() and destination.stat().st_size > 0:
+        if not os.access(destination, os.X_OK):
+            destination.chmod(0o755)
+        installed_sha = sha256_file(destination)
+
+    release = openclaw_release()
+    if release is None:
+        if installed_sha:
+            recorded = str(state.get("sha256", "")).lower()
+            if recorded and recorded != installed_sha:
+                err("Installed OpenClaw does not match its recorded SHA256")
+                warn("Keeping the file as-is; re-run when GitHub is reachable")
+            else:
+                ok(f"Keeping OpenClaw {state.get('tag', '(unknown)')}: GitHub check failed")
+            write_openclaw_launcher()
+        else:
+            warn("OpenClaw not installed: could not verify the latest release on GitHub")
+            warn("Nothing was downloaded. Re-run python3 run.py when the network is back.")
+        return
+
+    tag, sha256 = release["tag"], release["sha256"]
+    up_to_date = (
+        state.get("tag") == tag
+        and str(state.get("sha256", "")).lower() == sha256
+        and installed_sha == sha256
+    )
+    if up_to_date:
+        ok(f"OpenClaw {tag} is up to date (SHA256 verified)")
+        write_openclaw_launcher()
+        return
+
+    log(f"Installing OpenClaw {tag} ({release['name']})")
+    temporary = destination.with_name(destination.name + ".part")
+    try:
+        download(release["url"], temporary, expected_sha256=sha256)
+        temporary.chmod(0o755)
+        os.replace(temporary, destination)
+    except Exception as exc:  # noqa: BLE001
+        err(f"OpenClaw install failed: {exc}")
+        warn("The unverified download was discarded; keeping the previous version")
+        if installed_sha:
+            write_openclaw_launcher()
+        return
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+
+    write_openclaw_state(release)
+    if not have("fusermount") and pkg_available("fuse"):
+        run(
+            ["dnf", "install", "-y", "--setopt=install_weak_deps=False", "fuse"],
+            sudo=True,
+            check=False,
+        )
+    write_openclaw_launcher()
+    ok(f"OpenClaw {tag} installed and SHA256 verified")
+
+
 def install_workstation() -> None:
     global GHIDRA_DIR
 
@@ -1493,6 +1737,7 @@ def install_workstation() -> None:
     )
 
     install_desktop_plus()
+    install_openclaw()
 
     log("Selecting a JDK")
     java_pkg = ""
@@ -1760,6 +2005,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="also install the OpenCode terminal CLI",
     )
     parser.add_argument(
+        "--no-openclaw",
+        action="store_true",
+        help="do not install the OpenClaw AppImage",
+    )
+    parser.add_argument(
         "--version", action="version", version=f"recomp-guide {SCRIPT_VERSION}"
     )
     return parser.parse_args(argv)
@@ -1830,12 +2080,21 @@ def dry_run_plan() -> None:
     )
     print(" 13. Smoke-test both MCP endpoints.")
     print(" 14. Install Desktop Plus from rpm.desktop-plus.org.")
+    print(
+        " 15. "
+        + (
+            "Check the latest OpenClaw release on GitHub, verify its published "
+            "SHA256 and install/update ~/.local/bin/" + OPENCLAW_APPIMAGE + "."
+            if INSTALL_OPENCLAW
+            else "Skip the OpenClaw AppImage (--no-openclaw)."
+        )
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
     global ASSUME_YES, CONFIRM_INSTALL, DRY_RUN, INSTALL_SERVICES
     global UNINSTALL, TOKEN_RESET, INSTALL_GITHUB, WITH_CLI, ARCH, LOG_FILE
-    global OPENCODE_DESKTOP_RPM
+    global OPENCODE_DESKTOP_RPM, INSTALL_OPENCLAW
 
     if sys.version_info < (3, 10):
         print("recomp-guide requires Python 3.10 or newer.", file=sys.stderr)
@@ -1849,6 +2108,7 @@ def main(argv: list[str] | None = None) -> int:
     UNINSTALL = args.uninstall
     TOKEN_RESET = args.token_reset
     INSTALL_GITHUB = not args.no_github
+    INSTALL_OPENCLAW = not args.no_openclaw
     WITH_CLI = args.with_cli
 
     # ------------------------------------------------------------------

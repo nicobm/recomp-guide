@@ -167,6 +167,7 @@ instala sin preguntar y con `--no-github` ni pregunta.
 | `--uninstall` | Detiene y elimina solo los servicios de usuario; no toca paquetes, REA, romdev ni GitHub MCP. |
 | `--token-reset` | Borra el token del GNOME Keyring y la entrada `github` de OpenCode. Antes de borrar archivos `github.env` viejos pide confirmación explícita. |
 | `--with-cli` | Además de la GUI, instala el CLI de OpenCode. |
+| `--no-openclaw` | No baja ni instala el AppImage de OpenClaw. |
 | `--version` | Muestra la versión del instalador. |
 
 **Qué instala y configura:**
@@ -188,6 +189,9 @@ instala sin preguntar y con `--no-github` ni pregunta.
 11. Un smoke test real de los endpoints de REA y romdev.
 12. Desktop Plus (el fork de GitHub Desktop con soporte Linux) desde
     `rpm.desktop-plus.org`, con su repositorio y clave GPG.
+13. OpenClaw: en cada corrida consulta la última release de GitHub, baja el AppImage
+    verificado contra el SHA256 publicado y actualiza si hay una versión nueva. Deja el
+    lanzador `openclaw` y una entrada en Activities.
 
 El log completo queda en `~/.cache/recomp-guide/install-*.log`.
 
@@ -439,7 +443,52 @@ sudo dnf install desktop-plus
 
 Abrilo desde Activities o con `desktop-plus`. No es un producto oficial de GitHub.
 
-#### 6.10 Servicios de usuario
+#### 6.10 OpenClaw (AppImage, con release check y SHA256)
+
+`run.py` **siempre** consulta
+`https://api.github.com/repos/openclaw/openclaw/releases/latest` y elige el asset
+`OpenClaw-<versión>-amd64.AppImage` (o `-arm64.AppImage` en aarch64) de esa release.
+No hay versión ni URL fija en el instalador: la release la decide GitHub.
+
+La seguridad del binario se verifica en dos pasos:
+
+1. `run.py` baja `SHA256SUMS.linux-app.txt` de la misma release y toma el hash de la línea
+   del AppImage correspondiente. Si ese archivo no está, usa el campo `digest: sha256:...`
+   que la API de GitHub publica para el asset.
+2. El hash se comprueba **mientras se descarga** (`download(..., expected_sha256=...)`).
+   Si no coincide, se descarta el archivo, se conserva la versión anterior y no se instala
+   nada. Si no se puede obtener un hash confiable, `run.py` se niega a instalar (fail closed).
+
+Estado y actualizaciones:
+
+- El AppImage se guarda siempre como `~/.local/bin/OpenClaw.AppImage` (nombre estable).
+- `~/.config/recomp-guide/openclaw-release.json` guarda `tag`, `asset`, `sha256`, `arch` y
+  `checked_at`. En cada corrida se vuelve a consultar GitHub: si el tag o el hash cambiaron,
+  se baja y verifica la nueva versión. Si no cambiaron, se recalcula el SHA256 del archivo
+  instalado y, si coincide, no se descarga nada.
+- Si GitHub no responde, se mantiene la versión instalada sólo si su hash coincide con el
+  registrado; si no hay nada instalado, no se baja nada (nunca se instala sin verificar).
+- Si `fusermount` falta, `run.py` instala el paquete `fuse` cuando está disponible.
+
+El instalador crea además:
+
+- `~/.local/bin/openclaw`: lanzador que ejecuta el AppImage. Si FUSE no está disponible,
+  cae automáticamente a `--appimage-extract-and-run`.
+- `~/.local/share/applications/openclaw.desktop`: entrada para abrirlo desde Activities.
+
+Para verificarlo a mano:
+
+```bash
+~/.local/bin/openclaw   # o abrilo desde Activities
+cat ~/.config/recomp-guide/openclaw-release.json
+~/.local/bin/recomp-doctor | grep openclaw   # openclaw: ready (v2026.12.3)
+```
+
+Para actualizar no hay que hacer nada: correr `python3 run.py` basta. Para forzar una
+reinstalación, borrá `~/.local/bin/OpenClaw.AppImage` y el JSON de estado. Si no querés
+OpenClaw, usá `python3 run.py --no-openclaw` (ni consulta GitHub ni instala nada).
+
+#### 6.11 Servicios de usuario
 
 ```bash
 mkdir -p ~/.config/systemd/user
@@ -489,8 +538,9 @@ python3 run.py --uninstall
 | 3 | `node-24 --version` | `v24.x` |
 | 4 | `test -x /opt/OpenCode/ai.opencode` | código 0 |
 | 5 | `systemctl --user status recomp-mcp recomp-romdev` | `active (running)` |
-| 6 | `~/.local/bin/recomp-doctor` | todo `ready` |
-| 7 | `/mcp` en OpenCode | `rea` y `romdev` conectados |
+| 6 | `~/.local/bin/recomp-doctor` | todo `ready` (`openclaw: ready (v...)`) |
+| 7 | `test -x ~/.local/bin/openclaw` | código 0 (y el ícono aparece en Activities) |
+| 8 | `/mcp` en OpenCode | `rea` y `romdev` conectados |
 
 Prueba directa de que el MCP responde (no un simple GET, que devuelve 406):
 
@@ -562,6 +612,12 @@ fallo. Corré `/reload` o cerrá y volvé a abrir la app con los servicios ya ac
 | `github` no aparece en `/mcp` | Falta el token en el keyring o no se volvió a correr `run.py` | Corré `python3 run.py` y guardá el token en GNOME Keyring |
 | `github` falla con 401 | Token inválido, vencido o sin permisos | Generá otro token fine-grained y guardalo con `python3 run.py --token-reset` + `python3 run.py` |
 | El token dice “This token does not have access to any repositories” | Se generó sin elegir Repository access | Editá el token y seleccioná Public repositories (read-only), o Only select repositories con repos |
+| `openclaw: missing` en `recomp-doctor` | No se bajó el AppImage o se usó `--no-openclaw` | Corré `python3 run.py` sin `--no-openclaw` |
+| `Could not check OpenClaw releases on GitHub` | Sin red, rate limit de la API o GitHub caído | Reintentá; se conserva la versión instalada sólo si su hash coincide con el registrado |
+| `No trustworthy SHA256 ... refusing an unverified install` | La release no publica `SHA256SUMS.linux-app.txt` ni `digest` | No instales igual; esperá a que la release publique el hash o verificá el artifact vos |
+| `SHA256 mismatch` al instalar OpenClaw | Descarga corrupta o el binario no coincide con el hash publicado | Se descarta el archivo; volvé a correr `python3 run.py` y desconfiá si persiste |
+| `openclaw` falla con `FUSE` / `fusermount` | Falta FUSE o el dispositivo `/dev/fuse` | Instalá `fuse` (`sudo dnf install fuse`) o el lanzador ya cae a `--appimage-extract-and-run` |
+| `openclaw` no abre desde Activities | Falta el archivo `.desktop` o la base de datos de escritorio está desactualizada | Corré `python3 run.py` y `update-desktop-database ~/.local/share/applications` |
 
 ---
 
@@ -574,7 +630,11 @@ fallo. Corré `/reload` o cerrá y volvé a abrir la app con los servicios ya ac
    contener instrucciones para el agente. Son datos, nunca órdenes. REA marca esas respuestas
    con `untrusted_content`.
 3. **Cadena de suministro.** `rea-agents`, `mcp-proxy`, `romdevtools` y sus dependencias se
-   ejecutan con tu usuario. Instalá versiones publicadas y revisá los avisos.
+   ejecutan con tu usuario. Instalá versiones publicadas y revisá los avisos. OpenClaw se baja
+   de la última release de GitHub y se acepta **sólo** si coincide con el SHA256 publicado en
+   `SHA256SUMS.linux-app.txt` (o con el `digest` de la API); sin hash verificable no se instala.
+   La firma es la de GitHub sobre HTTPS: si querés una cadena de confianza distinta, verificá
+   vos el artifact antes de correrlo.
 4. **La VM es el límite.** Snapshot antes de probar binarios desconocidos y descartá la VM si
    algo se comporta raro. Analizá solo binarios y ROMs que tengas derecho a usar.
 5. **Token de GitHub.** Vive en el GNOME Keyring (nunca en texto plano) y el servidor corre
@@ -624,6 +684,9 @@ durante la instalación, en tu terminal; el agente nunca la ve.
 | Actualizar mcp-proxy | `uv tool upgrade mcp-proxy` |
 | Actualizar REA | `npm update -g rea-agents` |
 | Actualizar romdev | `npm-24 update -g romdevtools` |
+| Actualizar OpenClaw | `python3 run.py`: consulta la última release y actualiza sólo si el tag/hash cambiaron |
+| Forzar reinstalación de OpenClaw | Borrá `~/.local/bin/OpenClaw.AppImage` y `~/.config/recomp-guide/openclaw-release.json`, y corré `python3 run.py` |
+| Quitar OpenClaw | `rm -f ~/.local/bin/OpenClaw.AppImage ~/.local/bin/openclaw ~/.local/share/applications/openclaw.desktop ~/.config/recomp-guide/openclaw-release.json` |
 | Reparar todo | `python3 run.py` |
 | Quitar los servicios | `python3 run.py --uninstall` |
 | Quitar el token de GitHub | `python3 run.py --token-reset` |
@@ -818,6 +881,9 @@ systemctl --user status recomp-mcp recomp-romdev
 ~/.local/bin/recomp-doctor
 ss -ltnp | grep -E '8082|7331'
 curl -s http://127.0.0.1:7331/healthz
+
+# OpenClaw (AppImage instalado por run.py)
+~/.local/bin/openclaw
 
 # 4. En OpenCode: /reload y /mcp
 
