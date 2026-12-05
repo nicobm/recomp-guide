@@ -166,19 +166,22 @@ chmod +x run.py
 ./run.py
 ```
 
-Por defecto **no pregunta nada** y arranca. Si querés que confirme antes, usá `python3 run.py --confirm`.
-La única excepción es el GitHub MCP: en una sesión interactiva **siempre preguntá qué hacer**,
-con cuatro opciones: `install`, `update`, `uninstall` o `skip` (Enter = `skip`). Con `--yes`
-instala sin preguntar y con `--no-github` ni pregunta.
+Por defecto **no pregunta nada**, arranca y actualiza lo que administra. Las dos excepciones
+son el GitHub MCP y OpenCode: con el GitHub MCP, en una sesión interactiva **siempre preguntá
+qué hacer** (`install`, `update`, `uninstall` o `skip`; Enter = `skip`), y OpenCode solo
+pregunta si está corriendo, para cerrarlo antes de actualizar. Con `--yes` no pregunta nada y
+con `--no-github` ni siquiera toca el GitHub MCP.
 
 | Opción | Qué hace |
 | --- | --- |
 | `--dry-run` | Muestra el plan y no cambia nada. |
 | `--confirm` | Pide confirmación antes de instalar. Por defecto no pregunta nada. |
-| `--yes` | No pregunta al desinstalar; para GitHub MCP equivale a `install`. |
+| `--yes` | No pregunta al desinstalar; para GitHub MCP equivale a `install` y aplica las actualizaciones sin preguntar, incluido el cierre de OpenCode. |
 | `--no-services` | No instala los servicios systemd; arrancás los lanzadores a mano. |
 | `--no-github` | No instala el GitHub MCP server. |
-| `--uninstall` | Detiene y elimina solo los servicios de usuario; no toca paquetes, REA, romdev ni GitHub MCP. |
+| `--uninstall COMPONENT` | Desinstala un componente: `opencode`, `github-mcp`, `ghidra`, `desktop-plus`, `openclaw`, `rea`, `romdev`, `mcp-proxy`, `nodejs24`, `jdk` o `services`. |
+| `--uninstall-all` | Desinstala todo lo que agregó `run.py`: paquetes, repos RPM, lanzadores, servicios, entradas de OpenCode, token y directorios de configuración. Deja intactos los paquetes base y tus proyectos/sesiones. |
+| `--uninstall-services` | Detiene y elimina solo los servicios de usuario (comportamiento anterior de `--uninstall`). |
 | `--token-reset` | Borra el token del GNOME Keyring y la entrada `github` de OpenCode. Antes de borrar archivos `github.env` viejos pide confirmación explícita. |
 | `--with-cli` | Además de la GUI, instala el CLI de OpenCode. |
 | `--no-openclaw` | No instala OpenClaw desde los repositorios de Fedora. |
@@ -211,10 +214,16 @@ instala sin preguntar y con `--no-github` ni pregunta.
 
 El log completo queda en `~/.cache/recomp-guide/install-*.log`.
 
+**Actualizaciones automáticas.** Cada `python3 run.py` refresca los metadatos de `dnf` y, si
+encuentra versiones nuevas de lo que administra, las instala: paquetes base, JDK, Node 24,
+Ghidra, Desktop Plus, OpenClaw, OpenCode, mcp-proxy, REA, romdevtools y el GitHub MCP (si está
+instalado y elegís `install`/`update`, o usás `--yes`). OpenCode se actualiza solo; únicamente
+pregunta si está corriendo, para cerrarlo antes de reemplazar el RPM.
+
 Cuando el instalador necesita `sudo`, pide la contraseña con un **diálogo gráfico de GNOME**
 (`zenity`; si todavía no está, usa `pinentry-gnome3`, que suele venir instalado). La
-contraseña no se guarda en ningún archivo: solo la usa `sudo` durante la instalación. Si no
-hay sesión gráfica, cae al prompt de la terminal.
+contraseña no se guarda en ningún archivo: solo la usa `sudo` durante la instalación y la
+desinstalación. Si no hay sesión gráfica, cae al prompt de la terminal.
 
 ---
 
@@ -279,15 +288,18 @@ sudo dnf install -y "./$ASSET"
 ```
 
 Si ya hay una versión instalada, `run.py` compara `rpm -q --qf '%{VERSION}' opencode` con el
-tag de la release. Cuando hay una versión nueva, **pregunta** antes de tocarla:
+tag de la release. Cuando hay una versión nueva, **actualiza automáticamente**. Solo pregunta
+si OpenCode está corriendo, porque hay que cerrarlo antes de reemplazar el RPM:
 
 ```text
 OpenCode está corriendo. ¿Cerrarlo y actualizar 2.4.4 -> v2.4.5? [y/N]
 ```
 
-Si respondés que sí, descarga y verifica el RPM, ejecuta `pkill opencode`, espera a que la GUI
-y sus procesos terminen (si hace falta, fuerza el cierre) y recién ahí hace `dnf install`. Con
-`--yes` no pregunta; en una shell no interactiva omite la actualización para no cortar nada.
+Si no está corriendo, no pregunta: descarga, verifica el SHA256 e instala. Si está corriendo y
+respondés que sí, además ejecuta `pkill opencode`, espera a que la GUI y sus procesos terminen
+(si hace falta, fuerza el cierre) y recién ahí hace `dnf install`. Con `--yes` cierra y
+actualiza sin preguntar; en una shell no interactiva, si está corriendo, omite la actualización
+para no cortar nada.
 
 > **GUI, no CLI:** `https://opencode.ai/v2/install` instala el CLI/TUI. La aplicación de
 > escritorio es el RPM. Si querés los dos, usá `python3 run.py --with-cli`.
@@ -544,10 +556,12 @@ systemctl --user daemon-reload
 systemctl --user enable --now recomp-mcp.service recomp-romdev.service
 ```
 
-Para detenerlos y quitar las unidades sin desinstalar paquetes ni herramientas:
+Para detenerlos y quitar solo las unidades, sin desinstalar paquetes ni herramientas:
 
 ```bash
-python3 run.py --uninstall
+python3 run.py --uninstall-services
+# o, con el nuevo selector por componente:
+python3 run.py --uninstall services
 ```
 
 ---
@@ -685,8 +699,8 @@ durante la instalación, en tu terminal; el agente nunca la ve.
   sudo. No forma parte de este flujo y no agrega privilegios sobre los que ya tiene tu usuario.
 - **Servicios de usuario, no del sistema.** Las unidades viven en `~/.config/systemd/user/`; no
   hay daemon root ni `sudo systemctl`.
-- **`run.py` no guarda tu contraseña.** Solo llama a `sudo dnf` durante la instalación y no toca
-  `/etc/sudoers`.
+- **`run.py` no guarda tu contraseña.** Solo usa `sudo` para las operaciones de paquetes,
+  repos y archivos del sistema; no toca `/etc/sudoers`.
 - **OpenCode sí puede todo lo que podés vos sin contraseña:** leer y escribir tu `$HOME`,
   ejecutar comandos y abrir conexiones. Por eso la VM es el límite real, no el prompt de sudo.
 - **Nunca hagas** `sudo opencode`, no agregues reglas `NOPASSWD` en `/etc/sudoers.d/` y no le
@@ -700,19 +714,23 @@ durante la instalación, en tu terminal; el agente nunca la ve.
 
 | Tarea | Cómo hacerlo |
 | --- | --- |
-| Actualizar Ghidra | `sudo dnf upgrade --refresh ghidra` |
-| Actualizar OpenCode | `python3 run.py`: busca la última release, verifica su SHA256 y pregunta si cerrar OpenCode y actualizar |
-| Actualizar mcp-proxy | `uv tool upgrade mcp-proxy` |
-| Actualizar REA | `npm update -g rea-agents` |
-| Actualizar romdev | `npm-24 update -g romdevtools` |
-| Actualizar OpenClaw | `sudo dnf upgrade openclaw` |
+| Actualizar todo lo que administra `run.py` | `python3 run.py` |
+| Actualizar Ghidra | `python3 run.py` o `sudo dnf upgrade --refresh ghidra` |
+| Actualizar OpenCode | `python3 run.py`: busca la última release, verifica SHA256 y actualiza; si está corriendo, pregunta si cerrarlo |
+| Actualizar mcp-proxy | `python3 run.py` o `uv tool upgrade mcp-proxy` |
+| Actualizar REA | `python3 run.py` o `npm update -g rea-agents` |
+| Actualizar romdev | `python3 run.py` o `npm-24 update -g romdevtools` |
+| Actualizar OpenClaw | `python3 run.py` o `sudo dnf upgrade openclaw` |
 | Reinstalar OpenClaw | `sudo dnf reinstall openclaw` |
 | Quitar OpenClaw | `sudo dnf remove openclaw` |
 | Reparar todo | `python3 run.py` |
-| Quitar los servicios | `python3 run.py --uninstall` |
+| Desinstalar un componente | `python3 run.py --uninstall opencode` (o `github-mcp`, `ghidra`, `desktop-plus`, `openclaw`, `rea`, `romdev`, `mcp-proxy`, `nodejs24`, `jdk`, `services`) |
+| Desinstalar todo | `python3 run.py --uninstall-all` |
+| Ver qué se borraría | `python3 run.py --dry-run --uninstall-all` o `python3 run.py --dry-run --uninstall opencode` |
+| Quitar solo los servicios | `python3 run.py --uninstall-services` |
 | Quitar el token de GitHub | `python3 run.py --token-reset` |
-| Actualizar GitHub MCP | Borrá `~/.local/bin/github-mcp-server` y volvé a correr `python3 run.py` |
-| Quitar GitHub MCP | Borrá el binario y el lanzador, quitá `github` de `opencode.json` y usá `python3 run.py --token-reset` para el keyring |
+| Actualizar GitHub MCP | `python3 run.py` y elegí `install`/`update`, o usá `--yes` |
+| Quitar GitHub MCP | `python3 run.py --uninstall github-mcp` |
 
 Después de actualizar, reiniciá los servicios y recargá OpenCode:
 
@@ -724,11 +742,48 @@ systemctl --user restart recomp-mcp recomp-romdev
 Desinstalar:
 
 ```bash
-systemctl --user disable --now recomp-mcp recomp-romdev
-rm -f ~/.config/systemd/user/recomp-{mcp,romdev}.service
-npm uninstall -g rea-agents romdevtools
-uv tool uninstall mcp-proxy
-sudo dnf remove ghidra java-25-openjdk-devel
+# Un componente puntual
+python3 run.py --uninstall opencode
+python3 run.py --uninstall github-mcp
+python3 run.py --uninstall ghidra
+python3 run.py --uninstall desktop-plus
+python3 run.py --uninstall openclaw
+python3 run.py --uninstall rea
+python3 run.py --uninstall romdev
+python3 run.py --uninstall mcp-proxy
+python3 run.py --uninstall nodejs24
+python3 run.py --uninstall jdk
+
+# Todo lo que agregó run.py, con confirmación
+python3 run.py --uninstall-all
+
+# Solo los servicios de usuario
+python3 run.py --uninstall-services
+```
+
+Cada `--uninstall <componente>` cierra los procesos de ese componente antes de borrarlo y
+borra también sus directorios de configuración/estado, si existen. `--uninstall-all` empieza
+deteniendo y eliminando los servicios systemd de usuario (`recomp-mcp.service` y
+`recomp-romdev.service`), después cierra y desinstala cada componente, y al final hace un
+repaso de los servicios. Por ejemplo:
+
+- `opencode`: `~/.config/opencode`, `~/.config/ai.opencode.desktop`, `~/.local/state/opencode`,
+  `~/.cache/opencode` y `~/.opencode`. Las sesiones y repositorios de
+  `~/.local/share/opencode` se conservan.
+- `ghidra`: `~/.config/ghidra` y `~/.ghidra`.
+- `desktop-plus`: `~/.config/Desktop Plus` (y `~/.config/desktop-plus` si existe).
+- `openclaw`: `~/.openclaw` (memoria/configuración del asistente) y `~/.config/openclaw`.
+- `rea`/`romdev`: `~/.config/rea`, `~/.rea`, `~/.config/romdev`, `~/.romdev` si existen.
+
+`--uninstall-all` también borra los repos RPM que agregó `run.py`
+(`/etc/yum.repos.d/desktop-plus.repo` y el COPR `davidgf/ghidra`), los lanzadores, las
+entradas `rea`/`romdev`/`github` de `opencode.json` y el token del GNOME Keyring. No borra los
+paquetes base del sistema (`git`, `curl`, `python3`, `uv`, `zenity`, etc.) ni tus proyectos o
+sesiones que estén fuera de esos directorios de configuración. Pide escribir `uninstall` para
+confirmar; con `--yes` no pregunta. Para ver el plan sin tocar nada:
+
+```bash
+python3 run.py --dry-run --uninstall-all
 ```
 
 ---

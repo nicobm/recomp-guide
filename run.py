@@ -14,6 +14,8 @@ Usage:
     ./run.py --no-services    # do not install the systemd user services
     ./run.py --with-cli       # also install the OpenCode terminal CLI
     ./run.py --no-openclaw    # do not install OpenClaw from Fedora
+    ./run.py --uninstall-all  # remove everything this script installed
+    ./run.py --uninstall opencode   # remove one component
 """
 
 from __future__ import annotations
@@ -34,7 +36,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-SCRIPT_VERSION = "3.4.0"
+SCRIPT_VERSION = "3.5.0"
 REPO_URL = "https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL = "https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.py"
 OPENCODE_REPO = "anomalyco/opencode"
@@ -64,12 +66,29 @@ CONFIG_DIR = HOME / ".config" / "recomp-guide"
 OPENCODE_CONFIG = HOME / ".config" / "opencode" / "opencode.json"
 NPM_GLOBAL = HOME / ".npm-global"
 
+# Orden de desinstalación: primero lo que depende de lo demás.
+UNINSTALL_COMPONENTS = (
+    "rea",
+    "romdev",
+    "mcp-proxy",
+    "github-mcp",
+    "opencode",
+    "ghidra",
+    "desktop-plus",
+    "openclaw",
+    "nodejs24",
+    "jdk",
+    "services",
+)
+
 # Filled in by main().
 ASSUME_YES = False
 CONFIRM_INSTALL = False
 DRY_RUN = False
 INSTALL_SERVICES = True
-UNINSTALL = False
+UNINSTALL_ALL = False
+UNINSTALL_COMPONENT = ""
+UNINSTALL_SERVICES = False
 TOKEN_RESET = False
 INSTALL_GITHUB = True
 INSTALL_OPENCLAW = True
@@ -254,6 +273,20 @@ def pkg_available(package: str) -> bool:
     try:
         result = subprocess.run(
             ["dnf", "-q", "info", package],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    except OSError:
+        return False
+    return result.returncode == 0
+
+
+def pkg_installed(package: str) -> bool:
+    try:
+        result = subprocess.run(
+            ["rpm", "-q", package],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -767,16 +800,17 @@ WantedBy=default.target
         warn("  systemctl --user enable --now recomp-mcp.service recomp-romdev.service")
 
 
-def uninstall_services() -> None:
+def uninstall_services(*, silent: bool = False) -> None:
     unit_dir = HOME / ".config" / "systemd" / "user"
     units = ("recomp-mcp.service", "recomp-romdev.service")
 
     if have("systemctl"):
-        run(
-            ["systemctl", "--user", "disable", "--now", *units],
-            check=False,
-            capture=True,
-        )
+        for unit in units:
+            run(
+                ["systemctl", "--user", "disable", "--now", unit],
+                check=False,
+                capture=True,
+            )
 
     found = False
     for unit in units:
@@ -791,7 +825,7 @@ def uninstall_services() -> None:
         except OSError:
             pass
 
-    if not found:
+    if not found and not silent:
         warn(f"No recomp-guide service units found in {unit_dir}")
 
     if have("systemctl"):
@@ -799,6 +833,459 @@ def uninstall_services() -> None:
             ["systemctl", "--user", "daemon-reload"], check=False, capture=True
         )
         run(["systemctl", "--user", "reset-failed"], check=False, capture=True)
+
+
+UNINSTALL_DESCRIPTIONS = {
+    "opencode": "remove the OpenCode desktop RPM (closes OpenCode first)",
+    "github-mcp": "remove github-mcp-server, its launcher, its OpenCode entry and the keyring token",
+    "rea": "remove rea-agents and its skill files, recomp-start-mcp, recomp-mcp.service and the REA entry",
+    "romdev": "remove romdevtools, romdev-server, recomp-start-romdev, recomp-romdev.service and the romdev entry",
+    "mcp-proxy": "remove mcp-proxy and its launcher symlinks",
+    "ghidra": "remove ghidra and the davidgf/ghidra COPR repository",
+    "desktop-plus": "remove desktop-plus and its RPM repository",
+    "openclaw": "remove openclaw and leftover AppImage launchers",
+    "nodejs24": "remove nodejs24 and nodejs24-npm",
+    "jdk": "remove the OpenJDK devel package used by Ghidra",
+    "services": "remove both systemd user services",
+}
+
+# Directorios de configuración/estado propios de cada componente. No se tocan
+# los proyectos ni las sesiones que viven fuera de estas rutas.
+COMPONENT_CONFIG_PATHS = {
+    "opencode": (
+        HOME / ".config" / "opencode",
+        HOME / ".config" / "ai.opencode.desktop",
+        HOME / ".local" / "state" / "opencode",
+        HOME / ".cache" / "opencode",
+        HOME / ".opencode",
+    ),
+    "ghidra": (
+        HOME / ".config" / "ghidra",
+        HOME / ".ghidra",
+    ),
+    "desktop-plus": (
+        HOME / ".config" / "Desktop Plus",
+        HOME / ".config" / "desktop-plus",
+    ),
+    "openclaw": (
+        HOME / ".openclaw",
+        HOME / ".config" / "openclaw",
+    ),
+    "rea": (
+        HOME / ".config" / "rea",
+        HOME / ".rea",
+    ),
+    "romdev": (
+        HOME / ".config" / "romdev",
+        HOME / ".romdev",
+    ),
+}
+
+
+def remove_file(path: Path, *, sudo: bool = False) -> None:
+    if sudo:
+        if path.exists() or path.is_symlink():
+            run(["rm", "-f", str(path)], sudo=True, check=False)
+            ok(f"removed {path}")
+        return
+    try:
+        if path.is_file() or path.is_symlink():
+            path.unlink()
+            ok(f"removed {path}")
+    except OSError as exc:
+        warn(f"could not remove {path}: {exc}")
+
+
+def remove_tree(path: Path, *, sudo: bool = False) -> None:
+    if not path.exists() and not path.is_symlink():
+        return
+    if sudo:
+        run(["rm", "-rf", str(path)], sudo=True, check=False)
+        ok(f"removed {path}")
+        return
+    if path.is_symlink() or path.is_file():
+        remove_file(path)
+        return
+    try:
+        shutil.rmtree(path)
+        ok(f"removed {path}")
+    except OSError as exc:
+        warn(f"could not remove {path}: {exc}")
+
+
+def remove_component_config(name: str) -> None:
+    for path in COMPONENT_CONFIG_PATHS.get(name, ()):
+        remove_tree(path)
+
+
+def process_cmdline(pid: int) -> str:
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return ""
+    return raw.replace(b"\0", b" ").decode("utf-8", "replace")
+
+
+def process_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def kill_component_processes(patterns: tuple[str, ...]) -> None:
+    """Mata procesos del componente sin tocar al propio run.py ni a sus wrappers."""
+    if not patterns or not have("pgrep"):
+        return
+
+    own = {os.getpid(), os.getppid()}
+    pids: set[int] = set()
+    for pattern in patterns:
+        result = run(
+            ["pgrep", "-u", str(os.getuid()), "-f", pattern],
+            check=False,
+            capture=True,
+        )
+        for line in (result.stdout or "").splitlines():
+            try:
+                pid = int(line.strip())
+            except ValueError:
+                continue
+            if pid in own:
+                continue
+            cmdline = process_cmdline(pid)
+            if "run.py" in cmdline or "recomp-guide" in cmdline:
+                continue
+            pids.add(pid)
+
+    if not pids:
+        return
+
+    for pid in pids:
+        try:
+            os.kill(pid, 15)
+        except OSError:
+            pass
+    time.sleep(1)
+
+    remaining = {pid for pid in pids if process_alive(pid)}
+    for pid in remaining:
+        try:
+            os.kill(pid, 9)
+        except OSError:
+            pass
+    if remaining:
+        time.sleep(1)
+        remaining = {pid for pid in remaining if process_alive(pid)}
+
+    if remaining:
+        warn(
+            "could not stop processes: "
+            + ", ".join(str(pid) for pid in sorted(remaining))
+        )
+    else:
+        ok("stopped processes: " + ", ".join(str(pid) for pid in sorted(pids)))
+
+
+def remove_opencode_servers(names: tuple[str, ...]) -> None:
+    if not OPENCODE_CONFIG.is_file():
+        return
+    try:
+        data = json.loads(OPENCODE_CONFIG.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        warn(f"Could not read {OPENCODE_CONFIG}: {exc}")
+        return
+    if not isinstance(data, dict):
+        return
+    mcp = data.get("mcp")
+    removed: list[str] = []
+    if isinstance(mcp, dict):
+        for name in names:
+            if name in mcp:
+                del mcp[name]
+                removed.append(name)
+        if not mcp:
+            data.pop("mcp", None)
+    if removed:
+        atomic_write_json(OPENCODE_CONFIG, data)
+        ok("removed from opencode.json: " + ", ".join(removed))
+
+
+def remove_service_unit(service: str) -> None:
+    unit_dir = HOME / ".config" / "systemd" / "user"
+    if have("systemctl"):
+        run(
+            ["systemctl", "--user", "disable", "--now", service],
+            check=False,
+            capture=True,
+        )
+    remove_file(unit_dir / service)
+    try:
+        (unit_dir / "default.target.wants" / service).unlink()
+    except OSError:
+        pass
+    if have("systemctl"):
+        run(["systemctl", "--user", "daemon-reload"], check=False, capture=True)
+        run(["systemctl", "--user", "reset-failed"], check=False, capture=True)
+
+
+def npm_uninstall(packages: tuple[str, ...]) -> None:
+    npm_bin = shutil.which("npm") or shutil.which("npm-24")
+    if not npm_bin:
+        warn("npm is not installed; skipping npm packages")
+        return
+    result = run(
+        [npm_bin, "uninstall", "--global", *packages],
+        check=False,
+        capture=True,
+    )
+    if result.returncode == 0:
+        ok("removed npm packages: " + ", ".join(packages))
+    else:
+        warn("npm uninstall failed for: " + ", ".join(packages))
+
+
+def remove_ghidra_repo() -> None:
+    run(["dnf", "copr", "remove", "-y", GHIDRA_COPR], sudo=True, check=False)
+    for repo in Path("/etc/yum.repos.d").glob("*ghidra*"):
+        remove_file(repo, sudo=True)
+
+
+def remove_desktop_plus_repo() -> None:
+    remove_file(Path("/etc/yum.repos.d/desktop-plus.repo"), sudo=True)
+
+
+def uninstall_opencode() -> None:
+    close_opencode_processes()
+    remove_file(BIN_DIR / "opencode")
+    remove_file(HOME / ".opencode" / "bin" / "opencode")
+    if not pkg_installed("opencode"):
+        warn("opencode is not installed")
+        return
+    if run(["dnf", "remove", "-y", "opencode"], sudo=True, check=False).returncode == 0:
+        ok("opencode removed")
+    else:
+        warn("could not remove opencode")
+
+
+def uninstall_github_mcp() -> None:
+    kill_component_processes(("github-mcp-server",))
+    remove_file(BIN_DIR / "github-mcp-server")
+    remove_file(BIN_DIR / "recomp-start-github")
+    remove_opencode_servers(("github",))
+    if secret_clear():
+        ok("GitHub token removed from GNOME Keyring")
+    else:
+        warn("Could not clear the GitHub token (or secret-tool is missing)")
+    env_file = CONFIG_DIR / "github.env"
+    if env_file.is_file():
+        env_file.unlink()
+        ok(f"removed {env_file}")
+
+
+def uninstall_rea() -> None:
+    remove_service_unit("recomp-mcp.service")
+    kill_component_processes(("rea-agents", "rea mcp"))
+    rea_bin = NPM_GLOBAL / "bin" / "rea"
+    if rea_bin.is_file() and os.access(rea_bin, os.X_OK):
+        # REA sabe borrar su propia configuración y los skill files del cliente.
+        run([str(rea_bin), "uninstall", "--purge-data"], check=False)
+    npm_uninstall(("rea-agents",))
+    remove_file(BIN_DIR / "recomp-start-mcp")
+    remove_opencode_servers(("rea",))
+
+
+def uninstall_romdev() -> None:
+    remove_service_unit("recomp-romdev.service")
+    kill_component_processes(("romdev-server", "romdevtools"))
+    npm_uninstall(("romdevtools",))
+    remove_file(BIN_DIR / "romdev-server")
+    remove_file(BIN_DIR / "recomp-start-romdev")
+    remove_opencode_servers(("romdev",))
+
+
+def uninstall_mcp_proxy() -> None:
+    kill_component_processes(("mcp-proxy",))
+    rea_dir = NPM_GLOBAL / "lib" / "node_modules" / "rea-agents"
+    if rea_dir.is_dir():
+        warn("REA is still installed; recomp-start-mcp will stop working without mcp-proxy")
+    if have("uv"):
+        if run(["uv", "tool", "uninstall", "mcp-proxy"], check=False).returncode == 0:
+            ok("mcp-proxy removed")
+        else:
+            warn("could not remove mcp-proxy")
+    else:
+        warn("uv is not installed; skipping mcp-proxy")
+    remove_file(BIN_DIR / "mcp-proxy")
+    remove_file(BIN_DIR / "mcp-reverse-proxy")
+
+
+def uninstall_ghidra() -> None:
+    kill_component_processes(
+        ("ghidra.GhidraRun", "/ghidra/", "analyzeHeadless")
+    )
+    if pkg_installed("ghidra"):
+        if run(["dnf", "remove", "-y", "ghidra"], sudo=True, check=False).returncode == 0:
+            ok("ghidra removed")
+        else:
+            warn("could not remove ghidra")
+    else:
+        warn("ghidra is not installed")
+    remove_ghidra_repo()
+
+
+def uninstall_desktop_plus() -> None:
+    kill_component_processes(("desktop-plus", "Desktop Plus"))
+    if pkg_installed("desktop-plus"):
+        if (
+            run(
+                ["dnf", "remove", "-y", "desktop-plus"],
+                sudo=True,
+                check=False,
+            ).returncode
+            == 0
+        ):
+            ok("desktop-plus removed")
+        else:
+            warn("could not remove desktop-plus")
+    else:
+        warn("desktop-plus is not installed")
+    remove_desktop_plus_repo()
+
+
+def uninstall_openclaw() -> None:
+    # Evita que el gateway siga corriendo mientras se borra ~/.openclaw.
+    kill_component_processes(("openclaw",))
+    if pkg_installed("openclaw"):
+        if run(["dnf", "remove", "-y", "openclaw"], sudo=True, check=False).returncode == 0:
+            ok("openclaw removed")
+        else:
+            warn("could not remove openclaw")
+    else:
+        warn("openclaw is not installed")
+    # Limpieza de lanzadores que dejaron versiones anteriores basadas en AppImage.
+    remove_file(BIN_DIR / "openclaw")
+    remove_file(HOME / ".local" / "share" / "applications" / "openclaw.desktop")
+    remove_file(CONFIG_DIR / "openclaw-release.json")
+    for appimage in BIN_DIR.glob("OpenClaw*.AppImage"):
+        remove_file(appimage)
+
+
+def uninstall_nodejs24() -> None:
+    romdev_dir = NPM_GLOBAL / "lib" / "node_modules" / "romdevtools"
+    if romdev_dir.is_dir():
+        warn("romdevtools is still installed; it needs Node 24")
+    packages = [pkg for pkg in ("nodejs24", "nodejs24-npm") if pkg_installed(pkg)]
+    if not packages:
+        warn("nodejs24 is not installed")
+        return
+    if run(["dnf", "remove", "-y", *packages], sudo=True, check=False).returncode == 0:
+        ok("removed: " + ", ".join(packages))
+    else:
+        warn("could not remove: " + ", ".join(packages))
+
+
+def uninstall_jdk() -> None:
+    if pkg_installed("ghidra"):
+        warn("ghidra is still installed; it needs Java")
+    packages = [
+        pkg
+        for pkg in (
+            "java-25-openjdk-devel",
+            "java-21-openjdk-devel",
+            "java-latest-openjdk-devel",
+        )
+        if pkg_installed(pkg)
+    ]
+    if not packages:
+        warn("no OpenJDK devel package installed")
+        return
+    if run(["dnf", "remove", "-y", *packages], sudo=True, check=False).returncode == 0:
+        ok("removed: " + ", ".join(packages))
+    else:
+        warn("could not remove: " + ", ".join(packages))
+
+
+def uninstall_component(name: str) -> None:
+    actions = {
+        "opencode": uninstall_opencode,
+        "github-mcp": uninstall_github_mcp,
+        "rea": uninstall_rea,
+        "romdev": uninstall_romdev,
+        "mcp-proxy": uninstall_mcp_proxy,
+        "ghidra": uninstall_ghidra,
+        "desktop-plus": uninstall_desktop_plus,
+        "openclaw": uninstall_openclaw,
+        "nodejs24": uninstall_nodejs24,
+        "jdk": uninstall_jdk,
+        "services": uninstall_services,
+    }
+    if name == "romdevtools":
+        name = "romdev"
+    action = actions.get(name)
+    if action is None:
+        warn(f"Unknown component: {name}")
+        return
+    log(f"Uninstalling {name}")
+    action()
+    remove_component_config(name)
+
+
+def print_uninstall_plan(component: str) -> None:
+    names = UNINSTALL_COMPONENTS if component == "all" else (component,)
+    print("Uninstall plan:")
+    for name in names:
+        print(f"  - {name}: {UNINSTALL_DESCRIPTIONS.get(name, '')}")
+        for path in COMPONENT_CONFIG_PATHS.get(name, ()):
+            print(f"      config: {path}")
+    print()
+    print(
+        "Base packages (git, curl, python3, uv, zenity, ...) are left untouched. "
+        "Config/state directories listed above are removed; project and session "
+        "data outside those paths is preserved."
+    )
+
+
+def confirm_uninstall(component: str) -> bool:
+    print_uninstall_plan(component)
+    if component == "all":
+        if ASSUME_YES:
+            return True
+        if not sys.stdin.isatty():
+            warn("Non-interactive shell. Re-run with --yes to uninstall everything.")
+            return False
+        print()
+        print_bold(
+            "ATENCIÓN: esto desinstala paquetes, repos, lanzadores, servicios "
+            "y configuraciones."
+        )
+        print("No se puede deshacer. Si querés conservar algo, cancelá ahora.")
+        try:
+            answer = input(
+                'Escribí "uninstall" para confirmar (cualquier otra cosa cancela): '
+            ).strip().lower()
+        except EOFError:
+            answer = ""
+        return answer == "uninstall"
+    return confirm(f"Uninstall {component}?")
+
+
+def uninstall_all() -> None:
+    log("Stopping recomp-guide user services")
+    uninstall_services(silent=True)
+    for name in UNINSTALL_COMPONENTS:
+        if name == "services":
+            continue
+        uninstall_component(name)
+    # Repaso final por si algún componente recreó una unidad.
+    uninstall_services(silent=True)
+    remove_file(BIN_DIR / "recomp-doctor")
+    remove_file(CONFIG_DIR / "github.env")
+    try:
+        CONFIG_DIR.rmdir()
+    except OSError:
+        pass
 
 
 def reset_github_token() -> None:
@@ -1299,6 +1786,17 @@ GitHub MCP token (fine-grained, read-only):
     print(text, file=sys.stderr, end="", flush=True)
 
 
+def installed_github_mcp_version(binary: Path) -> str:
+    result = run([str(binary), "--version"], check=False, capture=True)
+    if result.returncode != 0:
+        return ""
+    for line in (result.stdout or "").splitlines():
+        text = line.strip()
+        if text.lower().startswith("version:"):
+            return text.split(":", 1)[1].strip()
+    return ""
+
+
 def setup_github_mcp() -> None:
     global INSTALL_GITHUB, GITHUB_ACTION
 
@@ -1337,11 +1835,10 @@ def setup_github_mcp() -> None:
         warn(f"GitHub MCP: unsupported architecture {ARCH}; skipping")
         return
 
+    tag = ""
+    download_needed = True
     if binary.is_file() and os.access(binary, os.X_OK) and not update:
-        ok("github-mcp-server already installed")
-    else:
-        if update and binary.is_file():
-            dim(f"Updating github-mcp-server at {binary}")
+        installed_version = installed_github_mcp_version(binary)
         try:
             release = fetch_json(
                 f"https://api.github.com/repos/{GITHUB_MCP_REPO}/releases/latest"
@@ -1352,9 +1849,45 @@ def setup_github_mcp() -> None:
                 else ""
             )
         except Exception:  # noqa: BLE001
-            warn("Could not resolve the latest github-mcp-server release; skipping")
-            return
+            tag = ""
+        if tag and installed_version and version_at_least(installed_version, tag):
+            ok(f"github-mcp-server {installed_version} is up to date")
+            download_needed = False
+        elif tag:
+            dim(
+                f"Updating github-mcp-server "
+                f"{installed_version or '(unknown)'} -> {tag}"
+            )
+        else:
+            ok("github-mcp-server already installed (could not check for updates)")
+            download_needed = False
+    elif update and binary.is_file():
+        dim(f"Updating github-mcp-server at {binary}")
 
+    if download_needed and not tag:
+        try:
+            release = fetch_json(
+                f"https://api.github.com/repos/{GITHUB_MCP_REPO}/releases/latest"
+            )
+            tag = (
+                str(release.get("tag_name", "")).strip()
+                if isinstance(release, dict)
+                else ""
+            )
+        except Exception:  # noqa: BLE001
+            tag = ""
+        if not tag:
+            if binary.is_file() and os.access(binary, os.X_OK):
+                warn(
+                    "Could not check github-mcp-server updates; "
+                    "keeping the installed binary"
+                )
+                download_needed = False
+            else:
+                warn("Could not resolve the latest github-mcp-server release; skipping")
+                return
+
+    if download_needed:
         if not tag:
             warn("Empty github-mcp-server release tag; skipping")
             return
@@ -1526,11 +2059,28 @@ def node_ok(binary: str) -> bool:
     return result.returncode == 0
 
 
+def dnf_upgrade(packages: list[str]) -> None:
+    """Actualiza solo paquetes ya instalados; no instala los que faltan."""
+    installed = [package for package in packages if pkg_installed(package)]
+    if not installed:
+        return
+    result = run(
+        ["dnf", "upgrade", "-y", "--setopt=install_weak_deps=False", *installed],
+        sudo=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        warn("dnf upgrade failed for: " + ", ".join(installed))
+
+
 def install_desktop_plus() -> None:
-    """Instala Desktop Plus, el fork de GitHub Desktop con soporte Linux."""
+    """Instala o actualiza Desktop Plus, el fork de GitHub Desktop para Linux."""
     log("Installing Desktop Plus")
     if have("desktop-plus"):
         ok("Desktop Plus already installed")
+        if not Path("/etc/yum.repos.d/desktop-plus.repo").is_file():
+            dim("Desktop Plus repository is not configured; upgrade may be skipped")
+        dnf_upgrade(["desktop-plus"])
         return
 
     repo_file = Path("/etc/yum.repos.d/desktop-plus.repo")
@@ -1552,7 +2102,6 @@ def install_desktop_plus() -> None:
             "gpgkey=https://gpg.desktop-plus.org/public.key\n"
         )
         run(["tee", str(repo_file)], sudo=True, input_text=content)
-    run(["dnf", "check-update", "--refresh", "-y"], sudo=True, check=False)
     run(["dnf", "install", "-y", "desktop-plus"], sudo=True)
     ok("Desktop Plus installed")
 
@@ -1562,7 +2111,11 @@ def version_parts(value: str) -> tuple[int, ...] | None:
     value = value.strip().lstrip("vV").split("-", 1)[0]
     parts: list[int] = []
     for part in value.split("."):
-        digits = "".join(ch for ch in part if ch.isdigit())
+        digits = ""
+        for char in part:
+            if not char.isdigit():
+                break
+            digits += char
         if not digits:
             return None
         parts.append(int(digits))
@@ -1647,7 +2200,14 @@ def opencode_latest_release() -> dict[str, str] | None:
 def opencode_is_running() -> bool:
     if not have("pgrep"):
         return False
-    return run(["pgrep", "opencode"], check=False, capture=True).returncode == 0
+    return (
+        run(
+            ["pgrep", "-u", str(os.getuid()), "opencode"],
+            check=False,
+            capture=True,
+        ).returncode
+        == 0
+    )
 
 
 def close_opencode_processes() -> None:
@@ -1658,32 +2218,35 @@ def close_opencode_processes() -> None:
         dim("No running OpenCode processes to close")
         return
 
-    run(["pkill", "opencode"], check=False)
+    run(["pkill", "-u", str(os.getuid()), "opencode"], check=False)
     time.sleep(2)
     if opencode_is_running():
         warn("OpenCode did not exit with SIGTERM; forcing it to close")
-        run(["pkill", "-KILL", "opencode"], check=False)
+        run(["pkill", "-u", str(os.getuid()), "-KILL", "opencode"], check=False)
         time.sleep(1)
-    ok("Closed running OpenCode processes")
+    if opencode_is_running():
+        warn("OpenCode is still running; close it manually")
+    else:
+        ok("Closed running OpenCode processes")
 
 
 def confirm_opencode_update(installed: str, latest: str) -> bool:
-    """Pregunta si actualizar y, si hace falta, cerrar OpenCode primero."""
+    """Actualiza solo; pregunta únicamente si hay que cerrar OpenCode."""
+    if not opencode_is_running():
+        return True
     if ASSUME_YES:
         return True
     if not sys.stdin.isatty():
         warn(
-            f"Non-interactive shell: skipping the OpenCode update to {latest}. "
-            "Re-run with --yes to apply it."
+            f"OpenCode is running and the shell is non-interactive: "
+            f"skipping the update to {latest}."
         )
         return False
-    action = (
-        "OpenCode está corriendo. ¿Cerrarlo y actualizar"
-        if opencode_is_running()
-        else "¿Actualizar OpenCode"
-    )
     try:
-        answer = input(f"{action} {installed} -> {latest}? [y/N] ").strip().lower()
+        answer = input(
+            f"OpenCode está corriendo. ¿Cerrarlo y actualizar {installed} -> "
+            f"{latest}? [y/N] "
+        ).strip().lower()
     except EOFError:
         answer = ""
     return answer in ("y", "yes", "s", "si", "sí")
@@ -1745,6 +2308,7 @@ def install_openclaw() -> None:
     log("Installing OpenClaw from Fedora repositories")
     if have("openclaw"):
         ok("OpenClaw already installed")
+        dnf_upgrade(["openclaw"])
         return
     if not pkg_available("openclaw"):
         warn("OpenClaw is not available in the enabled Fedora repositories")
@@ -1761,6 +2325,9 @@ def install_openclaw() -> None:
 
 def install_workstation() -> None:
     global GHIDRA_DIR
+
+    log("Refreshing Fedora metadata")
+    run(["dnf", "check-update", "--refresh", "-y"], sudo=True, check=False)
 
     log("Installing base packages")
     base_packages = [
@@ -1807,6 +2374,10 @@ def install_workstation() -> None:
             ],
             sudo=True,
         )
+        dnf_upgrade(available)
+
+    # Si zenity/pinentry se acaban de instalar, desde acá sudo ya usa el diálogo.
+    configure_sudo_gui()
 
     install_desktop_plus()
     install_openclaw()
@@ -1833,6 +2404,7 @@ def install_workstation() -> None:
             sudo=True,
         )
         ok(f"JDK installed: {java_pkg}")
+        dnf_upgrade([java_pkg])
     else:
         warn("No JDK package found. Ghidra needs Java 21+.")
 
@@ -1849,6 +2421,7 @@ def install_workstation() -> None:
             ],
             sudo=True,
         )
+        dnf_upgrade(["nodejs24", "nodejs24-npm"])
     else:
         warn(
             "nodejs24 is not available in this Fedora release; "
@@ -1856,7 +2429,16 @@ def install_workstation() -> None:
         )
 
     log(f"Installing Ghidra from COPR {GHIDRA_COPR}")
-    if (
+    if pkg_installed("ghidra"):
+        ok("Ghidra is already installed")
+        if not pkg_available("ghidra"):
+            run(
+                ["dnf", "copr", "enable", "-y", GHIDRA_COPR],
+                sudo=True,
+                check=False,
+            )
+        dnf_upgrade(["ghidra"])
+    elif (
         Path("/usr/lib64/ghidra/support/analyzeHeadless").is_file()
         or have("ghidra-analyzeHeadless")
     ):
@@ -2038,7 +2620,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
-        "-y", "--yes", action="store_true", help="skip the uninstall confirmation"
+        "-y", "--yes", action="store_true", help="skip confirmations"
     )
     parser.add_argument(
         "--confirm",
@@ -2049,9 +2631,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--dry-run", action="store_true", help="print the plan and exit"
     )
     parser.add_argument(
-        "--uninstall",
+        "--uninstall-all",
         action="store_true",
-        help="stop and remove the systemd user services only",
+        help="remove every component installed by this script",
+    )
+    parser.add_argument(
+        "--uninstall",
+        metavar="COMPONENT",
+        choices=(*UNINSTALL_COMPONENTS, "romdevtools"),
+        help=(
+            "remove one component: "
+            + ", ".join((*UNINSTALL_COMPONENTS, "romdevtools"))
+        ),
+    )
+    parser.add_argument(
+        "--uninstall-services",
+        action="store_true",
+        help="stop and remove only the systemd user services (legacy)",
     )
     parser.add_argument(
         "--token-reset",
@@ -2164,7 +2760,8 @@ def dry_run_plan() -> None:
 
 def main(argv: list[str] | None = None) -> int:
     global ASSUME_YES, CONFIRM_INSTALL, DRY_RUN, INSTALL_SERVICES
-    global UNINSTALL, TOKEN_RESET, INSTALL_GITHUB, WITH_CLI, ARCH, LOG_FILE
+    global UNINSTALL_ALL, UNINSTALL_COMPONENT, UNINSTALL_SERVICES
+    global TOKEN_RESET, INSTALL_GITHUB, WITH_CLI, ARCH, LOG_FILE
     global INSTALL_OPENCLAW
 
     if sys.version_info < (3, 10):
@@ -2176,7 +2773,9 @@ def main(argv: list[str] | None = None) -> int:
     CONFIRM_INSTALL = args.confirm
     DRY_RUN = args.dry_run
     INSTALL_SERVICES = not args.no_services
-    UNINSTALL = args.uninstall
+    UNINSTALL_ALL = args.uninstall_all
+    UNINSTALL_COMPONENT = args.uninstall or ""
+    UNINSTALL_SERVICES = args.uninstall_services
     TOKEN_RESET = args.token_reset
     INSTALL_GITHUB = not args.no_github
     INSTALL_OPENCLAW = not args.no_openclaw
@@ -2212,7 +2811,8 @@ def main(argv: list[str] | None = None) -> int:
     LOG_FILE = CACHE_DIR / time.strftime("install-%Y%m%d-%H%M%S.log")
     tee = Tee(LOG_FILE)
     try:
-        configure_sudo_gui()
+        if not DRY_RUN:
+            configure_sudo_gui()
         return _main(os_release)
     except KeyboardInterrupt:
         print()
@@ -2230,7 +2830,7 @@ def _main(os_release: dict[str, str]) -> int:
     say_common(os_release)
     print(f"  Repo:      {REPO_URL}\n", flush=True)
 
-    if UNINSTALL:
+    if UNINSTALL_SERVICES:
         if DRY_RUN:
             log("Uninstall plan (services only)")
             for unit in ("recomp-mcp.service", "recomp-romdev.service"):
@@ -2246,6 +2846,26 @@ def _main(os_release: dict[str, str]) -> int:
             log("Cancelled.")
             return 0
         uninstall_services()
+        return 0
+
+    if UNINSTALL_ALL or UNINSTALL_COMPONENT:
+        component = "all" if UNINSTALL_ALL else UNINSTALL_COMPONENT
+        if component == "romdevtools":
+            component = "romdev"
+        if DRY_RUN:
+            print_uninstall_plan(component)
+            print()
+            dim("Dry run: nothing was changed.")
+            return 0
+        if not confirm_uninstall(component):
+            log("Cancelled.")
+            return 0
+        if component == "all":
+            uninstall_all()
+        else:
+            uninstall_component(component)
+        print()
+        ok("Uninstall finished.")
         return 0
 
     if TOKEN_RESET:
