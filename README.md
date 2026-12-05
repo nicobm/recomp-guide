@@ -128,7 +128,8 @@ Activá la aceleración 3D de Boxes si vas a usar `playtest` o la GUI de Ghidra.
 
 ### 4. Requisitos
 
-- Fedora Workstation (el instalador detecta qué paquetes ofrece tu release).
+- Fedora Workstation. No hay una versión de Fedora fijada en el código: el instalador lee
+  `/etc/os-release` y detecta qué paquetes ofrece tu release.
 - Python 3.10 o superior. El instalador es **100% Python** y solo usa la biblioteca estándar.
 - `x86_64`. En `aarch64` cambia el asset del RPM de OpenCode; el resto debería funcionar igual.
 - 8 GB de RAM y 15 GB libres. Ghidra (~750 MB), OpenCode (~790 MB) y OpenClaw (~260 MB)
@@ -192,7 +193,8 @@ con `--no-github` ni siquiera toca el GitHub MCP.
 1. Paquetes base con `dnf` (sin dependencias débiles): `dnf-plugins-core`, `git`, `curl`,
    `tar`, `unzip`, `procps-ng`, `python3`, `uv`, `libsecret`, `gnome-keyring`, `zenity`,
    `pinentry-gnome3`, `nodejs22`, `nodejs22-npm` (si están disponibles; si no, `nodejs` y `npm`),
-   `mesa-libEGL`, `mesa-libGLES`. Si un paquete no existe en tu release, se omite con un
+   y el proveedor EGL/GLES que ofrezca tu release (`mesa-libEGL`/`libglvnd-egl`,
+   `mesa-libGLES`/`libglvnd-gles`). Si un paquete no existe en tu release, se omite con un
    aviso en vez de abortar la instalación.
 2. JDK 25 (o 21 si tu release no tiene 25).
 3. `nodejs24` + `nodejs24-npm`.
@@ -250,7 +252,7 @@ no hay fallback a un ZIP. En ese caso instalalo a mano y volvé a correr el inst
 
 ```bash
 sudo dnf install -y --setopt=install_weak_deps=False \
-  uv nodejs22 nodejs22-npm procps-ng git curl unzip tar mesa-libEGL mesa-libGLES
+  uv nodejs22 nodejs22-npm procps-ng git curl unzip tar mesa-libEGL libglvnd-gles
 sudo dnf install -y --setopt=install_weak_deps=False nodejs24 nodejs24-npm
 
 node --version        # v22.x (el del sistema)
@@ -767,9 +769,10 @@ deteniendo y eliminando los servicios systemd de usuario (`recomp-mcp.service` y
 `recomp-romdev.service`), después cierra y desinstala cada componente, y al final hace un
 repaso de los servicios. Por ejemplo:
 
-- `opencode`: `~/.config/opencode`, `~/.config/ai.opencode.desktop`, `~/.local/state/opencode`,
-  `~/.cache/opencode` y `~/.opencode`. Las sesiones y repositorios de
-  `~/.local/share/opencode` se conservan.
+- `opencode`: `~/.config/opencode`, `~/.config/ai.opencode.desktop`, `~/.local/share/opencode`,
+  `~/.local/state/opencode`, `~/.cache/opencode`, `~/.cache/@opencodedesktop-updater` y
+  `~/.opencode`. También se borra el token de la cuenta que OpenCode guarda en GNOME Keyring,
+  así que una reinstalación arranca sin la sesión iniciada ni el historial anterior.
 - `ghidra`: `~/.config/ghidra` y `~/.ghidra`.
 - `desktop-plus`: `~/.config/Desktop Plus` (y `~/.config/desktop-plus` si existe).
 - `openclaw`: `~/.openclaw` (memoria/configuración del asistente) y `~/.config/openclaw`.

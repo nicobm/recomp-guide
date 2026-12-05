@@ -36,7 +36,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-SCRIPT_VERSION = "3.5.0"
+SCRIPT_VERSION = "3.5.1"
 REPO_URL = "https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL = "https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.py"
 OPENCODE_REPO = "anomalyco/opencode"
@@ -297,6 +297,18 @@ def pkg_installed(package: str) -> bool:
     return result.returncode == 0
 
 
+def first_available_package(*packages: str) -> str:
+    """Devuelve el primer paquete disponible.
+
+    Los nombres cambian entre releases de Fedora (por ejemplo
+    mesa-libGLES pasó a libglvnd-gles), así que no conviene fijar uno solo.
+    """
+    for package in packages:
+        if pkg_available(package):
+            return package
+    return ""
+
+
 def ensure_path_line() -> None:
     line = 'export PATH="$HOME/.npm-global/bin:$HOME/.local/bin:$PATH"'
     rc = HOME / ".bashrc"
@@ -555,13 +567,13 @@ def secret_store(token: str) -> bool:
     return result.returncode == 0
 
 
-def secret_clear() -> bool:
-    """Borra la entrada del token en GNOME Keyring."""
-    if not have("secret-tool"):
+def secret_clear_attrs(attrs: tuple[str, ...]) -> bool:
+    """Borra de GNOME Keyring la entrada que coincide con los atributos."""
+    if not have("secret-tool") or not attrs:
         return False
     try:
         result = subprocess.run(
-            ["secret-tool", "clear", *SECRET_ATTRS],
+            ["secret-tool", "clear", *attrs],
             capture_output=True,
             text=True,
             timeout=10,
@@ -570,6 +582,11 @@ def secret_clear() -> bool:
     except (OSError, subprocess.SubprocessError):
         return False
     return result.returncode == 0
+
+
+def secret_clear() -> bool:
+    """Borra la entrada del token en GNOME Keyring."""
+    return secret_clear_attrs(SECRET_ATTRS)
 
 
 def find_legacy_env_files() -> list[Path]:
@@ -855,8 +872,10 @@ COMPONENT_CONFIG_PATHS = {
     "opencode": (
         HOME / ".config" / "opencode",
         HOME / ".config" / "ai.opencode.desktop",
+        HOME / ".local" / "share" / "opencode",
         HOME / ".local" / "state" / "opencode",
         HOME / ".cache" / "opencode",
+        HOME / ".cache" / "@opencodedesktop-updater",
         HOME / ".opencode",
     ),
     "ghidra": (
@@ -1060,6 +1079,10 @@ def uninstall_opencode() -> None:
     close_opencode_processes()
     remove_file(BIN_DIR / "opencode")
     remove_file(HOME / ".opencode" / "bin" / "opencode")
+    # El token de la cuenta y los datos de sesión viven fuera del RPM: sin esto
+    # una reinstalación vuelve a aparecer con la sesión ya iniciada.
+    if secret_clear_attrs(("app_id", "ai.opencode.desktop")):
+        ok("OpenCode account token removed from GNOME Keyring")
     if not pkg_installed("opencode"):
         warn("opencode is not installed")
         return
@@ -2343,9 +2366,16 @@ def install_workstation() -> None:
         "gnome-keyring",
         "zenity",
         "pinentry-gnome3",
-        "mesa-libEGL",
-        "mesa-libGLES",
     ]
+    # Los paquetes GL cambiaron de nombre entre releases de Fedora. Probamos
+    # primero el nombre histórico y después el proveedor actual (libglvnd).
+    egl_package = first_available_package("mesa-libEGL", "libglvnd-egl")
+    gles_package = first_available_package("mesa-libGLES", "libglvnd-gles")
+    for package in (egl_package, gles_package):
+        if package:
+            base_packages.append(package)
+        else:
+            warn("No EGL/GLES provider found; OpenCode may not render correctly")
     if have("node") and have("npm"):
         dim("Node.js and npm are already installed; skipping dnf Node packages")
     elif pkg_available("nodejs22") and pkg_available("nodejs22-npm"):
@@ -2699,7 +2729,9 @@ def dry_run_plan() -> None:
         "  1. Install dnf-plugins-core, git, curl, tar, unzip, procps-ng, "
         "python3, uv,\n     libsecret, gnome-keyring, zenity, "
         "Node 22 (nodejs22 + nodejs22-npm when available),\n     "
-        "mesa-libEGL and mesa-libGLES (without weak dependencies)."
+        "and the EGL/GLES provider available in this release:\n     "
+        "mesa-libEGL/libglvnd-egl and mesa-libGLES/libglvnd-gles\n     "
+        "(without weak dependencies)."
     )
     print("  2. Install a JDK (25, 21 or latest).")
     print("  3. Install nodejs24 + nodejs24-npm.")
