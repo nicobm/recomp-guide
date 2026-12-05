@@ -1,11 +1,13 @@
-# OpenCode + MCPs en Fedora Workstation
+# Guía para montar un entorno de ingeniería inversa y recompilación con OpenCode, MCPs y OpenClaw
 
-Ghidra/REA, romdev y GitHub como servidores MCP, todo nativo dentro de una VM de GNOME Boxes.
+Ghidra/REA, romdev, GitHub MCP y Desktop Plus, todo nativo dentro de una VM de GNOME Boxes.
 
 Guía para montar un entorno de ingeniería inversa y recompilación **todo nativo** en
 **Fedora Workstation**, pensado para correr dentro de una VM de **GNOME Boxes**: OpenCode
 Desktop como agente, Ghidra/REA para binarios nativos, romdevtools para ROMs, emuladores y
-recompilación, y el GitHub MCP para buscar en repos de descompilación.
+recompilación, el GitHub MCP para buscar en repos de descompilación, Desktop Plus como
+cliente Git gráfico y **OpenClaw** como asistente personal de IA. OpenClaw se instala desde
+el repositorio de Fedora (`dnf install openclaw`), no desde un AppImage.
 
 Nada de capas intermedias: todo vive en tu `$HOME` o en paquetes del sistema, habla por
 `127.0.0.1` y corre como tu usuario.
@@ -71,6 +73,15 @@ Tres servidores MCP, todos nativos:
 OpenCode Desktop consume REA y romdev como servidores `remote` por loopback, y lanza el
 GitHub MCP como proceso local. Ninguno necesita permisos especiales.
 
+Además de los MCP, el instalador deja listas dos aplicaciones de escritorio que no forman
+parte de la cadena MCP pero completan el entorno:
+
+- **OpenClaw** (`openclaw`): asistente personal de IA, instalado desde los repositorios de
+  Fedora. Queda disponible como comando y en el menú de aplicaciones; se actualiza con
+  `dnf upgrade`.
+- **Desktop Plus** (`desktop-plus`): fork open source de GitHub Desktop con soporte Linux,
+  para clonar, ver diffs, commitear, pushear y abrir PRs sin manejar tokens a mano.
+
 **La idea central:** todo corre con tu usuario, en el mismo sistema de archivos y la misma
 red. No hay que sincronizar un host inmutable con un contenedor. El costo es que no hay
 aislamiento: por eso la guía asume una VM.
@@ -90,9 +101,12 @@ aislamiento: por eso la guía asume una VM.
 | **uv** | Gestor de paquetes Python | paquete del sistema | Instala `mcp-proxy` aislado |
 | **JDK 25** | Java Development Kit | `java-25-openjdk-devel` | Lo usa Ghidra headless |
 | **Node 24** | Runtime para romdev | `nodejs24` / `node-24` | romdevtools exige Node ≥ 24 |
+| **OpenClaw** | Asistente personal de IA | paquete `openclaw` (Fedora) | Asistencia desde el escritorio, independiente de los MCP |
+| **Desktop Plus** | Cliente Git gráfico (fork de GitHub Desktop) | paquete `desktop-plus` (repo de Desktop Plus) | Clonar, diffs, commits, push y PRs |
 
 REA y romdev son procesos separados y pueden convivir. OpenCode ve dos servidores MCP y vos
-elegís cuál usar según el artefacto.
+elegís cuál usar según el artefacto. OpenClaw y Desktop Plus son aplicaciones aparte: no
+consumen los MCP ni hace falta configurarlas para que el resto funcione.
 
 ---
 
@@ -117,8 +131,8 @@ Activá la aceleración 3D de Boxes si vas a usar `playtest` o la GUI de Ghidra.
 - Fedora Workstation (el instalador detecta qué paquetes ofrece tu release).
 - Python 3.10 o superior. El instalador es **100% Python** y solo usa la biblioteca estándar.
 - `x86_64`. En `aarch64` el RPM de OpenCode cambia de URL; el resto debería funcionar igual.
-- 8 GB de RAM y 15 GB libres. Ghidra (~750 MB) y OpenCode (~790 MB) son los paquetes más
-  grandes.
+- 8 GB de RAM y 15 GB libres. Ghidra (~750 MB), OpenCode (~790 MB) y OpenClaw (~260 MB)
+  son los paquetes más grandes.
 - `sudo`, conexión a internet y los puertos `8082` y `7331` libres.
 - Una sesión gráfica Wayland/X11 para OpenCode Desktop y la GUI de Ghidra.
 

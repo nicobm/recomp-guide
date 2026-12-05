@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """recomp-guide installer (Fedora Workstation only).
 
-Installs OpenCode Desktop + Ghidra + REA + mcp-proxy + romdevtools natively.
+Installs OpenCode Desktop + Ghidra/REA + romdev + GitHub MCP + Desktop Plus +
+OpenClaw natively.
 
 Repository: https://github.com/nicobm/recomp-guide
 License: MIT
@@ -1888,8 +1889,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="./run.py",
         description=(
-            "Installs OpenCode Desktop and the Ghidra/REA, romdev and GitHub MCP "
-            "servers on Fedora Workstation."
+            "Installs OpenCode Desktop, the Ghidra/REA, romdev and GitHub MCP "
+            "servers, Desktop Plus and OpenClaw on Fedora Workstation."
         ),
         epilog=f"Repository: {REPO_URL}",
         formatter_class=argparse.RawDescriptionHelpFormatter,
