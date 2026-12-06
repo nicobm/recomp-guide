@@ -1,6 +1,6 @@
 # Guía para montar un entorno de ingeniería inversa y recompilación con OpenCode, MCPs y OpenClaw
 
-Ghidra/REA, romdev, GitHub MCP y Desktop Plus, todo nativo dentro de una VM de GNOME Boxes.
+Ghidra/REA, romdev, GitHub MCP, Pi y Desktop Plus, todo nativo dentro de una VM de GNOME Boxes.
 
 Guía para montar un entorno de ingeniería inversa y recompilación **todo nativo** en
 **Fedora Workstation**, pensado para correr dentro de una VM de **GNOME Boxes**: OpenCode
@@ -73,14 +73,18 @@ Tres servidores MCP, todos nativos:
 OpenCode Desktop consume REA y romdev como servidores `remote` por loopback, y lanza el
 GitHub MCP como proceso local. Ninguno necesita permisos especiales.
 
-Además de los MCP, el instalador deja listas dos aplicaciones de escritorio que no forman
-parte de la cadena MCP pero completan el entorno:
+Además de los MCP, el instalador deja listos **tres agentes que consumen esos mismos MCP** y
+que se eligen en el menú inicial: OpenCode Desktop (ya descripto arriba), Pi y OpenClaw.
+También instala una aplicación aparte, Desktop Plus, que no usa MCP:
 
+- **Pi** (`pi`): agente de código minimalista y extensible en terminal, instalado desde la
+  última release verificada de GitHub. Registra rea, romdev y github en `~/.pi/agent/mcp.json`.
 - **OpenClaw** (`openclaw`): asistente personal de IA, instalado desde los repositorios de
-  Fedora. Queda disponible como comando y en el menú de aplicaciones; se actualiza con
-  `dnf upgrade`.
+  Fedora. Queda disponible como comando y en el menú de aplicaciones; ve los mismos MCP desde
+  `~/.openclaw/openclaw.json` y se actualiza con `dnf upgrade`.
 - **Desktop Plus** (`desktop-plus`): fork open source de GitHub Desktop con soporte Linux,
-  para clonar, ver diffs, commitear, pushear y abrir PRs sin manejar tokens a mano.
+  para clonar, ver diffs, commitear, pushear y abrir PRs sin manejar tokens a mano. No consume
+  MCP.
 
 **La idea central:** todo corre con tu usuario, en el mismo sistema de archivos y la misma
 red. No hay que sincronizar un host inmutable con un contenedor. El costo es que no hay
@@ -90,23 +94,33 @@ aislamiento: por eso la guía asume una VM.
 
 ### 2. Quién es quién
 
-| Pieza | Qué es | Dónde vive | Para qué sirve |
-| --- | --- | --- | --- |
-| **Ghidra** | Suite de ingeniería inversa de la NSA | `/usr/lib64/ghidra` (COPR) | Desensamblar, descompilar, analizar |
-| **Ghidra headless** | Ghidra sin interfaz, lanzado por REA | `/usr/lib64/ghidra/support/analyzeHeadless` | Análisis automático |
-| **OpenCode Desktop** | El agente (GUI) | `/opt/OpenCode/ai.opencode` (RPM) | Consume los servidores MCP |
-| **REA** (`rea-agents`) | CLI + servidor MCP en Node | `~/.npm-global/` | Habla con Ghidra y expone las herramientas MCP |
-| **mcp-proxy** | Puente stdio ⇄ HTTP para MCP | `~/.local/bin/mcp-proxy` (uv) | Expone `rea mcp` en `:8082` |
-| **romdevtools** | Servidor MCP + HTTP para consolas retro | `~/.npm-global/` + Node 24 | Compila, ejecuta, analiza y recompila ROMs |
-| **uv** | Gestor de paquetes Python | paquete del sistema | Instala `mcp-proxy` aislado |
-| **JDK 25** | Java Development Kit | `java-25-openjdk-devel` | Lo usa Ghidra headless |
-| **Node 24** | Runtime para romdev | `nodejs24` / `node-24` | romdevtools exige Node ≥ 24 |
-| **OpenClaw** | Asistente personal de IA | paquete `openclaw` (Fedora) | Asistencia desde el escritorio, independiente de los MCP |
-| **Desktop Plus** | Cliente Git gráfico (fork de GitHub Desktop) | paquete `desktop-plus` (repo de Desktop Plus) | Clonar, diffs, commits, push y PRs |
+| Pieza | Qué es | Origen | Dónde vive | Para qué sirve |
+| --- | --- | --- | --- | --- |
+| **Ghidra** | Suite de ingeniería inversa de la NSA | COPR `davidgf/ghidra` (`dnf`) | `/usr/lib64/ghidra` | Desensamblar, descompilar, analizar |
+| **Ghidra headless** | Ghidra sin interfaz, lanzado por REA | Mismo paquete del COPR | `/usr/lib64/ghidra/support/analyzeHeadless` | Análisis automático |
+| **OpenCode Desktop** | El agente (GUI) | Release de GitHub `anomalyco/opencode` (RPM verificado con SHA256) | `/opt/OpenCode/ai.opencode` | Consume los MCP disponibles (github si hay token) |
+| **Pi** | Agente de código (CLI/TUI) | Release de GitHub `earendil-works/pi` (tarball verificado con SHA256) | `~/.local/bin/pi` → `~/.local/lib/pi/pi` | Consume los MCP desde `~/.pi/agent/mcp.json` |
+| **REA** (`rea-agents`) | CLI + servidor MCP en Node | npm global (`npm install -g rea-agents`) | `~/.npm-global/` | Habla con Ghidra y expone las herramientas MCP |
+| **mcp-proxy** | Puente stdio ⇄ HTTP para MCP | PyPI, instalado con `uv tool install` | `~/.local/bin/mcp-proxy` | Expone `rea mcp` en `:8082` |
+| **romdevtools** | Servidor MCP + HTTP para consolas retro | npm global con Node 24 (`npm-24`) | `~/.npm-global/` + `node-24` | Compila, ejecuta, analiza y recompila ROMs |
+| **GitHub MCP** (`github-mcp-server`) | Servidor MCP read-only | Release de GitHub `github/github-mcp-server` | `~/.local/bin/github-mcp-server` y `recomp-start-github` | Búsqueda de código, issues y pull requests |
+| **uv** | Gestor de paquetes Python | Repositorios base de Fedora (`dnf`) | `/usr/bin/uv` | Instala `mcp-proxy` aislado |
+| **JDK** | Java Development Kit | Repositorios de Fedora (`dnf`): 25, 21 o latest | `java-25-openjdk-devel` (o equivalente) | Lo usa Ghidra headless |
+| **Node 22** | Runtime del sistema para REA | Repositorios de Fedora (`dnf`) | `nodejs22` / `nodejs22-npm` | Ejecuta REA |
+| **Node 24** | Runtime para romdev | Repositorios de Fedora (`dnf`) | `nodejs24` / `node-24` | romdevtools exige Node ≥ 24 |
+| **OpenClaw** | Asistente personal de IA | Repositorios base de Fedora (`dnf`) | `/usr/bin/openclaw` + `~/.openclaw/` | Consume los MCP desde `~/.openclaw/openclaw.json` |
+| **Desktop Plus** | Cliente Git gráfico (fork de GitHub Desktop) | Repo RPM `rpm.desktop-plus.org` | `/usr/bin/desktop-plus` | Clonar, diffs, commits, push y PRs |
+| **Paquetes base** | git, curl, zenity, libsecret, etc. | Repositorios base de Fedora (`dnf`) | Rutas del sistema | Soporte del instalador y del keyring |
 
-REA y romdev son procesos separados y pueden convivir. OpenCode ve dos servidores MCP y vos
-elegís cuál usar según el artefacto. OpenClaw y Desktop Plus son aplicaciones aparte: no
-consumen los MCP ni hace falta configurarlas para que el resto funcione.
+**Cómo leer la columna Origen:** lo que dice `dnf` viene de los repos de Fedora (o del COPR
+indicado); lo que dice GitHub se descarga de la release última y se verifica con SHA256; lo que
+dice npm/uv se instala en tu `$HOME` con el gestor correspondiente; Desktop Plus tiene su propio
+repo RPM.
+
+REA y romdev son procesos separados y pueden convivir. OpenCode, Pi y OpenClaw ven los mismos
+servidores MCP y vos elegís cuál usar según el artefacto. Cada agente guarda su registro en un
+archivo distinto (`opencode.json`, `~/.pi/agent/mcp.json` y
+`~/.openclaw/openclaw.json`). Desktop Plus es la única aplicación aparte: no consume MCP.
 
 ---
 
@@ -167,25 +181,45 @@ chmod +x run.py
 ./run.py
 ```
 
-Por defecto **no pregunta nada**, arranca y actualiza lo que administra. Las dos excepciones
-son el GitHub MCP y OpenCode: con el GitHub MCP, en una sesión interactiva **siempre preguntá
-qué hacer** (`install`, `update`, `uninstall` o `skip`; Enter = `skip`), y OpenCode solo
-pregunta si está corriendo, para cerrarlo antes de actualizar. Con `--yes` no pregunta nada y
-con `--no-github` ni siquiera toca el GitHub MCP.
+Por defecto `run.py` corre **en silencio**: en la terminal solo aparece una línea por paso,
+con un spinner mientras se instala y un `✔` cuando termina:
+
+```text
+⠹ Instalando OpenCode...
+✔ OpenCode instalado
+```
+
+Todo el detalle (salida de `dnf`, `npm`, avisos, etc.) se guarda igual en
+`~/.cache/recomp-guide/install-*.log`. Si querés verlo en vivo, pasá `--verbose`, `-verbose` o
+`-v`.
+
+En una sesión interactiva, `run.py` **siempre muestra un menú** para elegir qué agentes
+instalar: `opencode`, `pi` y `openclaw`. Entrar sin escribir nada (o `all`) elige los tres;
+`none`, números (`1,3`) o nombres (`pi openclaw`) también funcionan. Desktop Plus y el resto
+del entorno (MCP, Ghidra, Node, etc.) se instalan igual. Con `--yes` o sin TTY no hay menú: se
+instalan los tres salvo que se usen las flags `--no-*`.
+
+Aparte del menú, las preguntas son las mismas de siempre: con el GitHub MCP, en una sesión
+interactiva **siempre preguntá qué hacer** (`install`, `update`, `uninstall` o `skip`;
+Enter = `skip`), y OpenCode/Pi solo preguntan si están corriendo, para cerrarlos antes de
+actualizar. Con `--yes` no pregunta nada y con `--no-github` ni siquiera toca el GitHub MCP.
 
 | Opción | Qué hace |
 | --- | --- |
 | `--dry-run` | Muestra el plan y no cambia nada. |
-| `--confirm` | Pide confirmación antes de instalar. Por defecto no pregunta nada. |
-| `--yes` | No pregunta al desinstalar; para GitHub MCP equivale a `install` y aplica las actualizaciones sin preguntar, incluido el cierre de OpenCode. |
+| `--verbose`, `-verbose`, `-v` | Muestra toda la salida de la instalación en la terminal. Por defecto solo se ven las líneas de progreso; el detalle siempre queda en el log. |
+| `--confirm` | Pide confirmación antes de instalar. En interactivo ya aparece el menú; por defecto no pide esta confirmación adicional. |
+| `--yes` | No pregunta nada: omite el menú (instala los tres salvo `--no-*`), para GitHub MCP equivale a `install` y aplica las actualizaciones sin preguntar, incluido el cierre de OpenCode o Pi. |
 | `--no-services` | No instala los servicios systemd; arrancás los lanzadores a mano. |
 | `--no-github` | No instala el GitHub MCP server. |
-| `--uninstall COMPONENT` | Desinstala un componente: `opencode`, `github-mcp`, `ghidra`, `desktop-plus`, `openclaw`, `rea`, `romdev`, `mcp-proxy`, `nodejs24`, `jdk` o `services`. |
-| `--uninstall-all` | Desinstala todo lo que agregó `run.py`: paquetes, repos RPM, lanzadores, servicios, entradas de OpenCode, token y directorios de configuración. Deja intactos los paquetes base y tus proyectos/sesiones. |
+| `--uninstall COMPONENT` | Desinstala un componente: `opencode`, `pi`, `github-mcp`, `ghidra`, `desktop-plus`, `openclaw`, `rea`, `romdev`, `mcp-proxy`, `nodejs24`, `jdk` o `services`. |
+| `--uninstall-all` | Desinstala todo lo que agregó `run.py`: paquetes, repos RPM, lanzadores, servicios, entradas MCP de los tres agentes, token y directorios de configuración. Deja intactos los paquetes base y los proyectos/sesiones fuera de esos directorios. |
 | `--uninstall-services` | Detiene y elimina solo los servicios de usuario (comportamiento anterior de `--uninstall`). |
-| `--token-reset` | Borra el token del GNOME Keyring y la entrada `github` de OpenCode. Antes de borrar archivos `github.env` viejos pide confirmación explícita. |
-| `--with-cli` | Además de la GUI, instala el CLI de OpenCode. |
-| `--no-openclaw` | No instala OpenClaw desde los repositorios de Fedora. |
+| `--token-reset` | Borra el token del GNOME Keyring y la entrada `github` de OpenCode, Pi y OpenClaw. |
+| `--with-cli` | Además de la GUI, instala el CLI de OpenCode (si OpenCode está seleccionado). |
+| `--no-opencode` | No instala OpenCode Desktop ni escribe su configuración (en interactivo el menú manda). |
+| `--no-pi` | No instala Pi (en interactivo el menú manda). |
+| `--no-openclaw` | No instala OpenClaw desde los repositorios de Fedora (en interactivo el menú manda). |
 | `--version` | Muestra la versión del instalador. |
 
 **Qué instala y configura:**
@@ -204,23 +238,30 @@ con `--no-github` ni siquiera toca el GitHub MCP.
    repos base de Fedora).
 6. `mcp-proxy`, `rea-agents` + el skill de REA, y `romdevtools`.
 7. `github-mcp-server` en modo read-only y el lanzador `recomp-start-github`.
-8. `~/.config/opencode/opencode.json` con rea, romdev y github.
+8. `~/.config/opencode/opencode.json` con rea, romdev y github (este último solo si hay token).
 9. Lanzadores Python `recomp-start-mcp`, `recomp-start-romdev`, `recomp-start-github` y
    `recomp-doctor` (más `romdev-server`).
 10. Servicios de usuario `recomp-mcp` y `recomp-romdev`, habilitados y arrancados.
 11. Un smoke test real de los endpoints de REA y romdev.
 12. Desktop Plus (el fork de GitHub Desktop con soporte Linux) desde
     `rpm.desktop-plus.org`, con su repositorio y clave GPG.
-13. OpenClaw desde el repositorio de Fedora (`dnf install openclaw`), con la versión que
-    mantiene tu release. No se baja nada de GitHub.
+13. Pi desde la última release de GitHub `earendil-works/pi`: tarball Linux verificado con
+    el `SHA256SUMS` de esa release, binario en `~/.local/lib/pi` y symlink `~/.local/bin/pi`.
+    Escribí `~/.pi/agent/mcp.json` con rea, romdev y github.
+14. OpenClaw desde el repositorio de Fedora (`dnf install openclaw`), con la versión que
+    mantiene tu release. No se baja nada de GitHub. Con `openclaw config set` registra los mismos
+    MCP en `~/.openclaw/openclaw.json`, preservando el resto de tu configuración.
+
+Los puntos 5, 13 y 14 dependen del menú inicial: si deseleccionás un agente, `run.py` no lo
+instala ni escribe su configuración.
 
 El log completo queda en `~/.cache/recomp-guide/install-*.log`.
 
 **Actualizaciones automáticas.** Cada `python3 run.py` refresca los metadatos de `dnf` y, si
 encuentra versiones nuevas de lo que administra, las instala: paquetes base, JDK, Node 24,
-Ghidra, Desktop Plus, OpenClaw, OpenCode, mcp-proxy, REA, romdevtools y el GitHub MCP (si está
-instalado y elegís `install`/`update`, o usás `--yes`). OpenCode se actualiza solo; únicamente
-pregunta si está corriendo, para cerrarlo antes de reemplazar el RPM.
+Ghidra, Desktop Plus, OpenClaw, OpenCode, Pi, mcp-proxy, REA, romdevtools y el GitHub MCP (si
+está instalado y elegís `install`/`update`, o usás `--yes`). OpenCode y Pi se actualizan solos;
+únicamente preguntan si están corriendo, para cerrarlos antes de reemplazar los archivos.
 
 Cuando el instalador necesita `sudo`, pide la contraseña con un **diálogo gráfico de GNOME**
 (`zenity`; si todavía no está, usa `pinentry-gnome3`, que suele venir instalado). La
@@ -324,7 +365,8 @@ source ~/.bashrc
 ```
 
 El skill queda en `~/.agents/skills/reverse-engineer-anything` y lo comparten los clientes
-compatibles.
+compatibles. `run.py` solo ejecuta `rea setup --skill-client opencode` si elegiste OpenCode en
+el menú; Pi y OpenClaw acceden a REA por MCP, no necesitan ese skill.
 
 #### 6.5 romdevtools y su lanzador
 
@@ -398,13 +440,19 @@ Guardá esto en `~/.config/opencode/opencode.json`:
         "type": "remote",
         "url": "http://127.0.0.1:7331/mcp",
         "oauth": false
+      },
+      "github": {
+        "type": "local",
+        "command": ["/home/vm/.local/bin/recomp-start-github"],
+        "enabled": true
       }
     }
   }
 }
 ```
 
-OpenCode 2.x usa el formato `mcp.servers` con `type: "remote"`.
+OpenCode 2.x usa el formato `mcp.servers` con `type: "remote"` para HTTP y `type: "local"`
+para el lanzador stdio. La entrada `github` solo se escribe si el token está configurado.
 
 #### 6.8 GitHub MCP (recomendado)
 
@@ -433,9 +481,7 @@ printf '%s' "$GH_TOKEN" | secret-tool store \
 unset GH_TOKEN
 ```
 
-Si queda algún `github.env` de una versión anterior, `run.py` lo migra al keyring y
-borra el archivo. `--token-reset` limpia el keyring y, antes de borrar cualquier
-`github.env` que encuentre en el sistema, te pide confirmación escribiendo `delete`.
+El token vive **solo en GNOME Keyring**: nunca se escribe en un archivo de texto.
 
 Si querés los permisos explícitos, podés abrir esta URL con los permisos ya precargados:
 
@@ -464,21 +510,21 @@ No le des permisos de escritura: el servidor ya corre en `--read-only`.
 Después volvé a correr `python3 run.py`. En una sesión interactiva el instalador pregunta
 `install / update / uninstall / skip`:
 
-- `install`: instala el binario, guarda el token en el keyring y registra `github` en OpenCode.
+- `install`: instala el binario, guarda el token en el keyring y registra `github` en los tres
+  agentes seleccionados.
 - `update`: vuelve a bajar el binario y reescribe lanzador y configuración, conservando el token.
-- `uninstall`: borra binario y lanzador y quita la entrada `github` de OpenCode; el token queda
-  en el keyring para una futura reinstallación.
+- `uninstall`: borra binario y lanzador y quita `github` de OpenCode, Pi y OpenClaw; el token
+  queda en el keyring para una futura reinstallación.
 - `skip`: no toca nada (es lo que hace Enter).
 
 Si elegís `install` o `update`, te pide el token con entrada oculta: **no se ve nada al pegar**,
 y después de Enter confirma cuántos caracteres capturó.
 Verificá con `/mcp`: debe aparecer `github` conectado.
 
-Para borrar el token guardado y la entrada `github` de OpenCode: `python3 run.py --token-reset`.
-Limpia el keyring y busca `github.env` en `$HOME` y `/tmp`; antes de borrar esos archivos
-pide confirmación escribiendo `delete` (ni `--yes` la saltea). No borra el binario ni el
-lanzador, así que podés volver a correr `python3 run.py` para cargar otro token. Después,
-reiniciá OpenCode o hacé `/reload`.
+Para borrar el token guardado y la entrada `github` de los tres agentes:
+`python3 run.py --token-reset`. Limpia el keyring y las tres configuraciones; no busca ni
+escribe archivos de token. Tampoco borra el binario ni el lanzador, así que podés volver a correr
+`python3 run.py` para cargar otro token. Después, reiniciá OpenCode/Pi o el gateway de OpenClaw.
 Esto **no revoca** el token en GitHub: si querés invalidarlo, borralo en
 <https://github.com/settings/personal-access-tokens>. `recomp-doctor` muestra
 `github-mcp: ready` y `github tok: configured`.
@@ -520,12 +566,64 @@ no existe en los repos habilitados, avisa y sigue con el resto de la instalació
 openclaw --version        # o simplemente `openclaw`
 rpm -q openclaw
 ~/.local/bin/recomp-doctor | grep openclaw   # openclaw: ready (2026.5.7)
+openclaw mcp list                            # rea, romdev y github
 ```
 
-Para actualizarlo: `sudo dnf upgrade openclaw`. Si no querés OpenClaw, usá
-`python3 run.py --no-openclaw`.
+`run.py` agrega los MCP con `openclaw config set`, sin reemplazar tu configuración:
 
-#### 6.11 Servicios de usuario
+```bash
+openclaw config set mcp.servers.rea.url http://127.0.0.1:8082/mcp
+openclaw config set mcp.servers.rea.transport streamable-http
+openclaw config set mcp.servers.romdev.url http://127.0.0.1:7331/mcp
+openclaw config set mcp.servers.romdev.transport streamable-http
+openclaw config set mcp.servers.github.command ~/.local/bin/recomp-start-github
+openclaw config set mcp.servers.github.args '[]'
+openclaw mcp doctor rea --probe
+```
+
+Después de escribir la config, reiniciá el gateway (o corré `openclaw mcp reload`) para que
+los cambios tomen efecto. Para actualizarlo: `sudo dnf upgrade openclaw`. Si no querés
+OpenClaw, usá `python3 run.py --no-openclaw`.
+
+#### 6.11 Pi (coding agent)
+
+`run.py` instala **Pi** desde la última release de
+[`earendil-works/pi`](https://github.com/earendil-works/pi/releases), eligiendo el asset según
+la arquitectura (`pi-linux-x64.tar.gz` o `pi-linux-arm64.tar.gz`) y verificando el SHA256 con
+el `SHA256SUMS` de esa release (o el digest del asset). No se instala vía `pi.dev/install.sh`
+ni con npm: se extrae el tarball verificable a `~/.local/lib/pi` y se crea el symlink
+`~/.local/bin/pi`.
+
+```bash
+curl -fsSL https://api.github.com/repos/earendil-works/pi/releases/latest \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])'
+TAG=v1.8.0
+BASE=https://github.com/earendil-works/pi/releases/download/$TAG
+curl -fsSLO $BASE/pi-linux-x64.tar.gz
+curl -fsSLO $BASE/SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+El instalador además escribe `~/.pi/agent/mcp.json` con los mismos servidores que
+OpenCode (`rea` y `romdev` por HTTP, `github` por el lanzador stdio), para que `/mcp` dentro
+de Pi vea las mismas herramientas:
+
+```json
+{
+  "$schema": "https://pi.dev/schemas/mcp.schema.json",
+  "mcpServers": {
+    "rea": { "url": "http://127.0.0.1:8082/mcp" },
+    "romdev": { "url": "http://127.0.0.1:7331/mcp" },
+    "github": { "command": "/home/vm/.local/bin/recomp-start-github", "args": [] }
+  }
+}
+```
+
+Los datos de Pi (sesiones, `auth.json`, extensiones) viven en `~/.pi/agent`. Arrancá con
+`pi` y usá `/login` para conectar un proveedor. Para no instalarlo: `python3 run.py --no-pi`;
+para sacarlo: `python3 run.py --uninstall pi`.
+
+#### 6.12 Servicios de usuario
 
 ```bash
 mkdir -p ~/.config/systemd/user
@@ -579,7 +677,9 @@ python3 run.py --uninstall services
 | 5 | `systemctl --user status recomp-mcp recomp-romdev` | `active (running)` |
 | 6 | `~/.local/bin/recomp-doctor` | todo `ready` (`openclaw: ready (2026.5.7)`) |
 | 7 | `command -v openclaw && rpm -q openclaw` | `/usr/bin/openclaw` y `openclaw-...` |
-| 8 | `/mcp` en OpenCode | `rea` y `romdev` conectados |
+| 8 | `pi --version` | `1.8.0` (o la última release) |
+| 9 | `/mcp` en OpenCode o Pi | `rea` y `romdev` conectados |
+| 10 | `openclaw mcp list` | `rea`, `romdev` y `github` configurados |
 
 Prueba directa de que el MCP responde (no un simple GET, que devuelve 406):
 
@@ -654,6 +754,7 @@ fallo. Corré `/reload` o cerrá y volvé a abrir la app con los servicios ya ac
 | `github` falla con 401 | Token inválido, vencido o sin permisos | Generá otro token fine-grained y guardalo con `python3 run.py --token-reset` + `python3 run.py` |
 | El token dice “This token does not have access to any repositories” | Se generó sin elegir Repository access | Editá el token y seleccioná Public repositories (read-only), o Only select repositories con repos |
 | `openclaw: missing` en `recomp-doctor` | Se usó `--no-openclaw` o el paquete no está en los repos habilitados | Corré `sudo dnf install openclaw` o `python3 run.py` sin `--no-openclaw` |
+| `pi: missing` en `recomp-doctor` | Se usó `--no-pi`, se deseleccionó en el menú o falló la verificación del SHA256 | Corré `python3 run.py` y elegí `pi` en el menú |
 | `OpenClaw is not available in the enabled Fedora repositories` | Tu release no empaqueta OpenClaw o falta un repo | Actualizá Fedora o instalalo desde el origen que corresponda; el resto del entorno sigue funcionando |
 | No aparece el diálogo de contraseña | No hay `zenity`, `pinentry-gnome3` ni sesión gráfica | El instalador cae al prompt de la terminal; instalá `zenity` (`sudo dnf install zenity`) o corré `run.py` desde la sesión de GNOME |
 
@@ -675,8 +776,8 @@ fallo. Corré `/reload` o cerrá y volvé a abrir la app con los servicios ya ac
    algo se comporta raro. Analizá solo binarios y ROMs que tengas derecho a usar.
 5. **Token de GitHub.** Vive en el GNOME Keyring (nunca en texto plano) y el servidor corre
    en `--read-only`. No lo pegues en `opencode.json`, en un prompt ni en un commit. Si se
-   filtra, revocalo y regeneralo. `--token-reset` limpia el keyring y te pide confirmación
-   antes de borrar cualquier `github.env` antiguo.
+   filtra, revocalo y regeneralo. `--token-reset` limpia el keyring y las configuraciones de
+   los tres agentes; no hay archivos de token que borrar.
 
 ---
 
@@ -725,8 +826,10 @@ durante la instalación, en tu terminal; el agente nunca la ve.
 | Actualizar OpenClaw | `python3 run.py` o `sudo dnf upgrade openclaw` |
 | Reinstalar OpenClaw | `sudo dnf reinstall openclaw` |
 | Quitar OpenClaw | `sudo dnf remove openclaw` |
+| Actualizar Pi | `python3 run.py` o `pi update self` |
+| Quitar Pi | `python3 run.py --uninstall pi` |
 | Reparar todo | `python3 run.py` |
-| Desinstalar un componente | `python3 run.py --uninstall opencode` (o `github-mcp`, `ghidra`, `desktop-plus`, `openclaw`, `rea`, `romdev`, `mcp-proxy`, `nodejs24`, `jdk`, `services`) |
+| Desinstalar un componente | `python3 run.py --uninstall opencode` (o `pi`, `github-mcp`, `ghidra`, `desktop-plus`, `openclaw`, `rea`, `romdev`, `mcp-proxy`, `nodejs24`, `jdk`, `services`) |
 | Desinstalar todo | `python3 run.py --uninstall-all` |
 | Ver qué se borraría | `python3 run.py --dry-run --uninstall-all` o `python3 run.py --dry-run --uninstall opencode` |
 | Quitar solo los servicios | `python3 run.py --uninstall-services` |
@@ -773,6 +876,8 @@ repaso de los servicios. Por ejemplo:
   `~/.local/state/opencode`, `~/.cache/opencode`, `~/.cache/@opencodedesktop-updater` y
   `~/.opencode`. También se borra el token de la cuenta que OpenCode guarda en GNOME Keyring,
   así que una reinstalación arranca sin la sesión iniciada ni el historial anterior.
+- `pi`: `~/.pi` (sesiones, credenciales y MCP), `~/.config/pi`, `~/.local/lib/pi` y el
+  symlink `~/.local/bin/pi`.
 - `ghidra`: `~/.config/ghidra` y `~/.ghidra`.
 - `desktop-plus`: `~/.config/Desktop Plus` (y `~/.config/desktop-plus` si existe).
 - `openclaw`: `~/.openclaw` (memoria/configuración del asistente) y `~/.config/openclaw`.

@@ -8,7 +8,8 @@ Repository: https://github.com/nicobm/recomp-guide
 License: MIT
 
 Usage:
-    ./run.py                  # install / repair everything
+    ./run.py                  # install / repair everything (quiet by default)
+    ./run.py --verbose        # show the full installation output
     ./run.py --dry-run        # show what would be done
     ./run.py --yes            # do not ask for confirmation
     ./run.py --no-services    # do not install the systemd user services
@@ -21,6 +22,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import getpass
 import hashlib
 import json
@@ -36,7 +38,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-SCRIPT_VERSION = "3.5.1"
+SCRIPT_VERSION = "3.7.0"
 REPO_URL = "https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL = "https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.py"
 OPENCODE_REPO = "anomalyco/opencode"
@@ -45,6 +47,11 @@ OPENCODE_DESKTOP_ASSETS = {
     "aarch64": "opencode-desktop-linux-aarch64.rpm",
 }
 OPENCODE_CLI_INSTALL = "https://opencode.ai/v2/install"
+PI_REPO = "earendil-works/pi"
+PI_ASSETS = {
+    "x86_64": "pi-linux-x64.tar.gz",
+    "aarch64": "pi-linux-arm64.tar.gz",
+}
 GHIDRA_COPR = "davidgf/ghidra"
 GITHUB_MCP_REPO = "github/github-mcp-server"
 GITHUB_MCP_TOOLSETS = "repos,issues,pull_requests"
@@ -64,6 +71,8 @@ BIN_DIR = HOME / ".local" / "bin"
 CACHE_DIR = HOME / ".cache" / "recomp-guide"
 CONFIG_DIR = HOME / ".config" / "recomp-guide"
 OPENCODE_CONFIG = HOME / ".config" / "opencode" / "opencode.json"
+PI_DIR = HOME / ".local" / "lib" / "pi"
+PI_CONFIG_DIR = HOME / ".pi"
 NPM_GLOBAL = HOME / ".npm-global"
 
 # Orden de desinstalación: primero lo que depende de lo demás.
@@ -73,6 +82,7 @@ UNINSTALL_COMPONENTS = (
     "mcp-proxy",
     "github-mcp",
     "opencode",
+    "pi",
     "ghidra",
     "desktop-plus",
     "openclaw",
@@ -85,12 +95,17 @@ UNINSTALL_COMPONENTS = (
 ASSUME_YES = False
 CONFIRM_INSTALL = False
 DRY_RUN = False
+VERBOSE = False
+PROGRESS_ACTIVE = False
+_PROGRESS_ERRORS: list[str] = []
 INSTALL_SERVICES = True
 UNINSTALL_ALL = False
 UNINSTALL_COMPONENT = ""
 UNINSTALL_SERVICES = False
 TOKEN_RESET = False
 INSTALL_GITHUB = True
+INSTALL_OPENCODE = True
+INSTALL_PI = True
 INSTALL_OPENCLAW = True
 # install | update | uninstall | skip
 GITHUB_ACTION = "skip"
@@ -100,6 +115,7 @@ ARCH = os.uname().machine
 GHIDRA_DIR = "/usr/lib64/ghidra"
 SUDO: list[str] = ["sudo"]
 LOG_FILE = CACHE_DIR / "install.log"
+_TEE = None  # Tee activo, si existe; se usa para escribir solo al log.
 
 _TTY = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
 
@@ -146,6 +162,10 @@ class Tee:
                 pass
             self._log.write(chunk)
 
+    def write(self, text: str) -> None:
+        """Escribe en el archivo de log sin mostrarlo en la terminal."""
+        self._log.write(text.encode("utf-8"))
+
     def close(self) -> None:
         for stream in (sys.stdout, sys.stderr):
             try:
@@ -167,20 +187,51 @@ class Tee:
         self._log.close()
 
 
+def write_log_only(message: str) -> None:
+    """Guarda texto en el log sin ensuciar la terminal (modo silencioso)."""
+    if _TEE is not None:
+        _TEE.write(message)
+    elif not VERBOSE:
+        # Antes de crear el Tee (validaciones iniciales) no hay nada que mostrar.
+        pass
+
+
+def verbose(message: str) -> None:
+    """Muestra el detalle solo con --verbose; siempre queda en el log."""
+    if VERBOSE:
+        print(message, flush=True)
+    else:
+        write_log_only(message + "\n")
+
+
 def log(message: str) -> None:
-    print(f"{C_CYAN}==>{C_RESET} {message}", flush=True)
+    verbose(f"{C_CYAN}==>{C_RESET} {message}")
 
 
 def ok(message: str) -> None:
-    print(f"{C_GREEN}[ok]{C_RESET} {message}", flush=True)
+    text = f"{C_GREEN}[ok]{C_RESET} {message}"
+    if not VERBOSE and PROGRESS_ACTIVE:
+        write_log_only(text + "\n")
+    else:
+        print(text, flush=True)
 
 
 def warn(message: str) -> None:
-    print(f"{C_YELLOW}[!]{C_RESET} {message}", file=sys.stderr, flush=True)
+    text = f"{C_YELLOW}[!]{C_RESET} {message}"
+    if not VERBOSE and PROGRESS_ACTIVE:
+        write_log_only(text + "\n")
+        _PROGRESS_ERRORS.append(text)
+    else:
+        print(text, file=sys.stderr, flush=True)
 
 
 def err(message: str) -> None:
-    print(f"{C_RED}[error]{C_RESET} {message}", file=sys.stderr, flush=True)
+    text = f"{C_RED}[error]{C_RESET} {message}"
+    if not VERBOSE and PROGRESS_ACTIVE:
+        write_log_only(text + "\n")
+        _PROGRESS_ERRORS.append(text)
+    else:
+        print(text, file=sys.stderr, flush=True)
 
 
 def die(message: str) -> None:
@@ -189,7 +240,82 @@ def die(message: str) -> None:
 
 
 def dim(message: str) -> None:
-    print(f"{C_DIM}{message}{C_RESET}", flush=True)
+    verbose(f"{C_DIM}{message}{C_RESET}")
+
+
+@contextlib.contextmanager
+def progress(
+    label: str, *, verb: str = "Instalando", done: str = "instalado"
+) -> object:
+    """Línea única con spinner en modo silencioso; detalle solo con --verbose."""
+    global PROGRESS_ACTIVE, _PROGRESS_ERRORS
+
+    if VERBOSE:
+        print(f"{C_CYAN}==>{C_RESET} {label}", flush=True)
+        yield
+        return
+
+    if not _TTY:
+        # Sin TTY no se puede reemplazar la línea: se imprimen principio y fin.
+        print(f"{verb} {label}...", flush=True)
+        _PROGRESS_ERRORS = []
+        PROGRESS_ACTIVE = True
+        failed = False
+        try:
+            yield
+        except BaseException:
+            failed = True
+            raise
+        finally:
+            PROGRESS_ACTIVE = False
+            if failed:
+                print(f"✖ {label} falló", flush=True)
+            elif _PROGRESS_ERRORS:
+                print(f"⚠ {label} terminó con avisos", flush=True)
+                for text in _PROGRESS_ERRORS:
+                    print(text, file=sys.stderr, flush=True)
+            else:
+                print(f"✔ {label} {done}", flush=True)
+        return
+
+    frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+    stop = threading.Event()
+    _PROGRESS_ERRORS = []
+    PROGRESS_ACTIVE = True
+
+    def spin() -> None:
+        index = 0
+        while not stop.wait(0.1):
+            sys.stdout.write(
+                f"\r\033[2K{frames[index % len(frames)]} {verb} {label}..."
+            )
+            sys.stdout.flush()
+            index += 1
+
+    thread = threading.Thread(target=spin, daemon=True)
+    thread.start()
+    failed = False
+    try:
+        yield
+    except BaseException:
+        failed = True
+        raise
+    finally:
+        stop.set()
+        thread.join(timeout=1)
+        sys.stdout.write("\r\033[2K")
+        sys.stdout.flush()
+        PROGRESS_ACTIVE = False
+        if failed:
+            print(f"{C_RED}✖{C_RESET} {label} falló", flush=True)
+            for text in _PROGRESS_ERRORS:
+                print(text, file=sys.stderr, flush=True)
+        elif _PROGRESS_ERRORS:
+            print(f"{C_YELLOW}⚠{C_RESET} {label} terminó con avisos", flush=True)
+            for text in _PROGRESS_ERRORS:
+                print(text, file=sys.stderr, flush=True)
+        else:
+            print(f"{C_GREEN}✔{C_RESET} {label} {done}", flush=True)
 
 
 def have(command: str) -> bool:
@@ -217,22 +343,32 @@ def run(
     argv = [str(part) for part in command]
     if sudo:
         argv = [*SUDO, *argv]
+    # En modo silencioso capturamos la salida del comando y la mandamos solo
+    # al log; con --verbose se hereda como antes.
+    quiet_capture = not VERBOSE and not capture
     kwargs: dict[str, object] = {
-        "check": check,
+        "check": False,
         "text": True,
         "env": env,
     }
-    if capture:
+    if capture or quiet_capture:
         kwargs["stdout"] = subprocess.PIPE
         kwargs["stderr"] = subprocess.PIPE
     if input_text is not None:
         kwargs["input"] = input_text
     try:
-        return subprocess.run(argv, **kwargs)  # type: ignore[arg-type]
+        result = subprocess.run(argv, **kwargs)  # type: ignore[arg-type]
     except FileNotFoundError:
         die(f"Missing command: {argv[0]}")
-    except subprocess.CalledProcessError as exc:
-        raise SystemExit(exc.returncode) from None
+    if quiet_capture:
+        for stream in (result.stdout, result.stderr):
+            if stream:
+                write_log_only(stream)
+    if check and result.returncode != 0:
+        if quiet_capture and result.stderr:
+            err(result.stderr.rstrip())
+        raise SystemExit(result.returncode)
+    return result
 
 
 def confirm(question: str, default: str = "n") -> bool:
@@ -521,17 +657,6 @@ def is_sha256(value: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def read_token(path: Path) -> str:
-    """Lee el token de un github.env antiguo (solo para migrar al keyring)."""
-    try:
-        for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
-            if line.startswith("GITHUB_PERSONAL_ACCESS_TOKEN="):
-                return line.split("=", 1)[1].strip()
-    except OSError:
-        pass
-    return ""
-
-
 def secret_lookup() -> str:
     """Devuelve el token desde GNOME Keyring, o "" si no está disponible."""
     if not have("secret-tool"):
@@ -587,44 +712,6 @@ def secret_clear_attrs(attrs: tuple[str, ...]) -> bool:
 def secret_clear() -> bool:
     """Borra la entrada del token en GNOME Keyring."""
     return secret_clear_attrs(SECRET_ATTRS)
-
-
-def find_legacy_env_files() -> list[Path]:
-    """Busca copias antiguas de github.env en el home y en /tmp."""
-    names = {"github.env", ".github.env"}
-    skip = {
-        ".cache", ".npm", ".npm-global", ".cargo", ".rustup", ".git",
-        "node_modules", "__pycache__", ".mozilla", ".var", "Trash",
-    }
-    found: set[Path] = set()
-    for root in (HOME, Path("/tmp"), Path("/var/tmp")):
-        if not root.is_dir():
-            continue
-        for directory, dirs, files in os.walk(root, followlinks=False):
-            dirs[:] = [name for name in dirs if name not in skip]
-            for name in files:
-                if name in names:
-                    found.add(Path(directory) / name)
-    return sorted(found)
-
-
-def confirm_delete_files(paths: list[Path]) -> bool:
-    """Pide confirmación explícita, sin que --yes la saltee."""
-    if not paths:
-        return False
-    print(f"\nSe encontraron {len(paths)} archivos con token en texto plano:")
-    for path in paths[:50]:
-        print(f"  {path}")
-    if len(paths) > 50:
-        print(f"  ... y {len(paths) - 50} más")
-    if not sys.stdin.isatty():
-        warn("Shell no interactiva: no se borró ningún archivo.")
-        return False
-    try:
-        answer = input('Escribí "delete" para borrarlos: ').strip().lower()
-    except EOFError:
-        answer = ""
-    return answer == "delete"
 
 
 def choose_github_action() -> str:
@@ -854,7 +941,8 @@ def uninstall_services(*, silent: bool = False) -> None:
 
 UNINSTALL_DESCRIPTIONS = {
     "opencode": "remove the OpenCode desktop RPM (closes OpenCode first)",
-    "github-mcp": "remove github-mcp-server, its launcher, its OpenCode entry and the keyring token",
+    "pi": "remove the Pi coding agent binary, its launcher and its config/sessions",
+    "github-mcp": "remove github-mcp-server, its launcher, its MCP entries in all agents and the keyring token",
     "rea": "remove rea-agents and its skill files, recomp-start-mcp, recomp-mcp.service and the REA entry",
     "romdev": "remove romdevtools, romdev-server, recomp-start-romdev, recomp-romdev.service and the romdev entry",
     "mcp-proxy": "remove mcp-proxy and its launcher symlinks",
@@ -877,6 +965,10 @@ COMPONENT_CONFIG_PATHS = {
         HOME / ".cache" / "opencode",
         HOME / ".cache" / "@opencodedesktop-updater",
         HOME / ".opencode",
+    ),
+    "pi": (
+        PI_CONFIG_DIR,
+        HOME / ".config" / "pi",
     ),
     "ghidra": (
         HOME / ".config" / "ghidra",
@@ -1092,19 +1184,25 @@ def uninstall_opencode() -> None:
         warn("could not remove opencode")
 
 
+def uninstall_pi() -> None:
+    stop_pi_processes()
+    remove_file(BIN_DIR / "pi")
+    remove_tree(PI_DIR)
+
+
 def uninstall_github_mcp() -> None:
     kill_component_processes(("github-mcp-server",))
     remove_file(BIN_DIR / "github-mcp-server")
     remove_file(BIN_DIR / "recomp-start-github")
     remove_opencode_servers(("github",))
+    if remove_github_from_pi_config():
+        ok("removed github entry from Pi config")
+    if remove_github_from_openclaw_config():
+        ok("removed github entry from OpenClaw config")
     if secret_clear():
         ok("GitHub token removed from GNOME Keyring")
     else:
         warn("Could not clear the GitHub token (or secret-tool is missing)")
-    env_file = CONFIG_DIR / "github.env"
-    if env_file.is_file():
-        env_file.unlink()
-        ok(f"removed {env_file}")
 
 
 def uninstall_rea() -> None:
@@ -1233,6 +1331,7 @@ def uninstall_jdk() -> None:
 def uninstall_component(name: str) -> None:
     actions = {
         "opencode": uninstall_opencode,
+        "pi": uninstall_pi,
         "github-mcp": uninstall_github_mcp,
         "rea": uninstall_rea,
         "romdev": uninstall_romdev,
@@ -1304,11 +1403,37 @@ def uninstall_all() -> None:
     # Repaso final por si algún componente recreó una unidad.
     uninstall_services(silent=True)
     remove_file(BIN_DIR / "recomp-doctor")
-    remove_file(CONFIG_DIR / "github.env")
     try:
         CONFIG_DIR.rmdir()
     except OSError:
         pass
+
+
+def remove_github_from_pi_config() -> bool:
+    path = PI_CONFIG_DIR / "agent" / "mcp.json"
+    if not path.is_file():
+        return False
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        servers = data.get("mcpServers") if isinstance(data, dict) else None
+        if isinstance(servers, dict) and "github" in servers:
+            del servers["github"]
+            atomic_write_json(path, data)
+            return True
+    except (OSError, ValueError) as exc:
+        warn(f"could not update {path}: {exc}")
+    return False
+
+
+def remove_github_from_openclaw_config() -> bool:
+    if not have("openclaw"):
+        return False
+    result = run(
+        ["openclaw", "config", "unset", "mcp.servers.github"],
+        check=False,
+        capture=True,
+    )
+    return result.returncode == 0
 
 
 def reset_github_token() -> None:
@@ -1318,17 +1443,6 @@ def reset_github_token() -> None:
         ok("GitHub token removed from GNOME Keyring")
     else:
         warn("Could not clear the GNOME Keyring entry (or secret-tool is missing)")
-
-    legacy = find_legacy_env_files()
-    if legacy and confirm_delete_files(legacy):
-        for path in legacy:
-            try:
-                path.unlink()
-                ok(f"removed {path}")
-            except OSError as exc:
-                warn(f"could not remove {path}: {exc}")
-    elif legacy:
-        warn("Legacy token files were kept; delete them yourself if needed")
 
     if config_path.is_file():
         try:
@@ -1348,7 +1462,12 @@ def reset_github_token() -> None:
     else:
         warn(f"No OpenCode config at {config_path}")
 
-    warn("Restart OpenCode (or run /reload) to drop the running GitHub MCP.")
+    if remove_github_from_pi_config():
+        print("removed github entry from Pi config", flush=True)
+    if remove_github_from_openclaw_config():
+        ok("removed github entry from OpenClaw config")
+
+    warn("Restart OpenCode, Pi or the OpenClaw gateway to drop the running GitHub MCP.")
     warn("To set a new token, run ./run.py again.")
     warn("This does not revoke the token on GitHub; delete it there if needed:")
     warn("  https://github.com/settings/personal-access-tokens")
@@ -1470,6 +1589,7 @@ def main():
     opencode = version("opencode", "--version")
     if opencode != "missing":
         print("  opencode CLI: %s" % opencode)
+    print("  pi:           %s" % version(str(HOME / ".local/bin/pi"), "--version"))
     print("  rea:          %s" % version(str(HOME / ".npm-global/bin/rea"), "--version"))
     print("  mcp-proxy:    %s" % version(str(HOME / ".local/bin/mcp-proxy"), "--version"))
     romdev = HOME / ".local/bin/romdev-server"
@@ -1844,10 +1964,13 @@ def setup_github_mcp() -> None:
             if path.is_file():
                 path.unlink()
                 ok(f"removed {path}")
-        ok("GitHub MCP uninstalled from OpenCode; token left in GNOME Keyring")
+        if remove_github_from_pi_config():
+            ok("removed github entry from Pi config")
+        if remove_github_from_openclaw_config():
+            ok("removed github entry from OpenClaw config")
+        ok("GitHub MCP uninstalled from all agents; token left in GNOME Keyring")
         return
 
-    env_file = CONFIG_DIR / "github.env"
     update = GITHUB_ACTION == "update"
 
     log("Installing the GitHub MCP server")
@@ -1980,10 +2103,6 @@ def setup_github_mcp() -> None:
     token = os.environ.get("GITHUB_PERSONAL_ACCESS_TOKEN", "").strip()
     if not token:
         token = secret_lookup()
-    migrated = False
-    if not token and env_file.is_file() and env_file.stat().st_size:
-        token = read_token(env_file)
-        migrated = bool(token)
     if not token and sys.stdin.isatty():
         github_token_help()
         print(
@@ -2014,14 +2133,9 @@ def setup_github_mcp() -> None:
             )
         if secret_store(token):
             ok("GitHub token stored in GNOME Keyring")
-            if migrated and env_file.is_file():
-                env_file.unlink()
-                ok(f"migrated and removed plaintext file {env_file}")
         else:
             warn("GNOME Keyring is unavailable; token was not stored.")
             warn("  Install libsecret, unlock the keyring and re-run run.py.")
-            if migrated:
-                warn(f"  The old plaintext file was kept: {env_file}")
     else:
         warn("No GitHub token configured; github MCP will not be added to OpenCode.")
         warn(
@@ -2322,10 +2436,253 @@ def install_opencode_desktop() -> None:
         warn("dnf finished but /opt/OpenCode/ai.opencode is missing")
 
 
+def installed_pi_version() -> str:
+    binary = PI_DIR / "pi"
+    if not binary.is_file():
+        return ""
+    result = run([str(binary), "--version"], check=False, capture=True)
+    output = (result.stdout or result.stderr or "").strip()
+    return output.splitlines()[0] if output else ""
+
+
+def pi_latest_release() -> dict[str, str] | None:
+    """Última release de Pi: tarball Linux y su SHA256 verificable."""
+    asset_name = PI_ASSETS.get(ARCH)
+    if not asset_name:
+        warn(f"Pi: unsupported architecture {ARCH}; skipping")
+        return None
+
+    try:
+        data = fetch_json(f"https://api.github.com/repos/{PI_REPO}/releases/latest")
+    except Exception as exc:  # noqa: BLE001 - red, rate limit, etc.
+        warn(f"Could not resolve the latest Pi release: {exc}")
+        return None
+    if not isinstance(data, dict) or "assets" not in data:
+        warn("GitHub did not return Pi release assets")
+        return None
+
+    assets = [asset for asset in data["assets"] if isinstance(asset, dict)]
+    asset = next((item for item in assets if item.get("name") == asset_name), None)
+    if not asset or not asset.get("browser_download_url"):
+        warn(f"No {asset_name} in the latest Pi release")
+        return None
+
+    sha256 = ""
+    sums = next((item for item in assets if item.get("name") == "SHA256SUMS"), None)
+    if sums and sums.get("browser_download_url"):
+        try:
+            for line in fetch_text(sums["browser_download_url"]).splitlines():
+                fields = line.split()
+                if len(fields) >= 2 and fields[1].removeprefix("*") == asset_name:
+                    sha256 = fields[0].strip().lower()
+                    break
+        except Exception as exc:  # noqa: BLE001
+            warn(f"Could not read Pi SHA256SUMS: {exc}")
+    if not is_sha256(sha256):
+        digest = str(asset.get("digest", ""))
+        if digest.lower().startswith("sha256:"):
+            sha256 = digest.split(":", 1)[1].strip().lower()
+    if not is_sha256(sha256):
+        warn(f"No trustworthy SHA256 for {asset_name}; refusing an unverified install")
+        return None
+
+    return {
+        "tag": str(data.get("tag_name", "")),
+        "asset": asset_name,
+        "url": str(asset["browser_download_url"]),
+        "sha256": sha256,
+    }
+
+
+def pi_is_running() -> bool:
+    if not have("pgrep"):
+        return False
+    return (
+        run(
+            ["pgrep", "-u", str(os.getuid()), "-x", "pi"],
+            check=False,
+            capture=True,
+        ).returncode
+        == 0
+    )
+
+
+def stop_pi_processes() -> None:
+    if pi_is_running() and have("pkill"):
+        run(["pkill", "-u", str(os.getuid()), "-x", "pi"], check=False)
+
+
+def confirm_pi_update(installed: str, latest: str) -> bool:
+    if not pi_is_running():
+        return True
+    if ASSUME_YES:
+        return True
+    if not sys.stdin.isatty():
+        warn(
+            f"Pi is running and the shell is non-interactive: "
+            f"skipping the update to {latest}."
+        )
+        return False
+    try:
+        answer = input(
+            f"Pi está corriendo. ¿Cerrarlo y actualizar {installed} -> {latest}? [y/N] "
+        ).strip().lower()
+    except EOFError:
+        answer = ""
+    return answer in ("y", "yes", "s", "si", "sí")
+
+
+def install_pi() -> None:
+    """Busca la última release de Pi, verifica SHA256 e instala el binario."""
+    if not INSTALL_PI:
+        dim("Pi skipped (--no-pi).")
+        return
+
+    log("Checking the latest Pi release on GitHub")
+    installed = installed_pi_version()
+    release = pi_latest_release()
+    if release is None:
+        if installed:
+            warn(f"Keeping installed Pi {installed}: release not verified")
+        else:
+            warn("Pi was not installed: release not verified")
+        return
+
+    tag = release["tag"]
+    if installed and version_at_least(installed, tag):
+        ok(f"Pi {installed} is up to date (latest: {tag})")
+        return
+    if installed:
+        if not confirm_pi_update(installed, tag):
+            dim(f"Pi update to {tag} skipped")
+            return
+        log(f"Updating Pi {installed} -> {tag}")
+    else:
+        log(f"Installing Pi {tag}")
+
+    with tempfile.TemporaryDirectory(prefix="recomp-pi-") as tmp_name:
+        tmp = Path(tmp_name)
+        tarball = tmp / release["asset"]
+        try:
+            download(
+                release["url"],
+                tarball,
+                timeout=300,
+                expected_sha256=release["sha256"],
+            )
+        except Exception as exc:  # noqa: BLE001
+            err(f"Pi download failed: {exc}")
+            warn("Nothing was installed; keeping the previous version")
+            return
+
+        extract_dir = tmp / "extract"
+        try:
+            with tarfile.open(tarball, "r:gz") as archive:
+                try:
+                    archive.extractall(extract_dir, filter="data")
+                except TypeError:  # Python < 3.12
+                    archive.extractall(extract_dir)
+        except (OSError, tarfile.TarError) as exc:
+            warn(f"Could not extract Pi: {exc}")
+            return
+
+        source = extract_dir / "pi"
+        binary = source / "pi"
+        if not binary.is_file():
+            warn("Pi tarball has no `pi/pi` executable; nothing was installed")
+            return
+
+        stop_pi_processes()
+        staging = PI_DIR.parent / "pi.new"
+        remove_tree(staging)
+        try:
+            PI_DIR.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(source, staging)
+            remove_tree(PI_DIR)
+            staging.rename(PI_DIR)
+            BIN_DIR.mkdir(parents=True, exist_ok=True)
+            remove_file(BIN_DIR / "pi")
+            (BIN_DIR / "pi").symlink_to(PI_DIR / "pi")
+        except OSError as exc:
+            warn(f"Could not install Pi: {exc}")
+            return
+
+    ok(f"Pi {tag} installed (SHA256 verified)")
+
+
+def write_pi_mcp_config() -> None:
+    """Conecta Pi con los mismos servidores MCP que OpenCode."""
+    if not INSTALL_PI:
+        return
+    agent_dir = PI_CONFIG_DIR / "agent"
+    agent_dir.mkdir(parents=True, exist_ok=True)
+    servers: dict[str, dict[str, str]] = {
+        "rea": {
+            "url": MCP_REA_URL,
+            "description": "Reverse engineering of native binaries with Ghidra.",
+        },
+        "romdev": {
+            "url": MCP_ROMDEV_URL,
+            "description": "ROM analysis, emulation and static recompilation.",
+        },
+    }
+    github_launcher = BIN_DIR / "recomp-start-github"
+    if INSTALL_GITHUB and github_launcher.is_file():
+        servers["github"] = {
+            "command": str(github_launcher),
+            "args": [],
+            "description": "Read-only GitHub code, issues and pull requests.",
+        }
+    path = agent_dir / "mcp.json"
+    atomic_write_json(
+        path,
+        {"$schema": "https://pi.dev/schemas/mcp.schema.json", "mcpServers": servers},
+    )
+    ok(f"Pi MCP config: {path}")
+
+
+def write_openclaw_mcp_config() -> None:
+    """Registra los mismos MCP en la config de OpenClaw sin borrar la del usuario."""
+    if not INSTALL_OPENCLAW:
+        return
+    if not have("openclaw"):
+        warn("openclaw is not installed; skipping its MCP config")
+        return
+
+    log("Configuring MCP servers in OpenClaw")
+    settings: tuple[tuple[str, str], ...] = (
+        ("mcp.servers.rea.url", MCP_REA_URL),
+        ("mcp.servers.rea.transport", "streamable-http"),
+        ("mcp.servers.romdev.url", MCP_ROMDEV_URL),
+        ("mcp.servers.romdev.transport", "streamable-http"),
+    )
+    github_launcher = BIN_DIR / "recomp-start-github"
+    if INSTALL_GITHUB and github_launcher.is_file():
+        settings += (
+            ("mcp.servers.github.command", str(github_launcher)),
+            ("mcp.servers.github.args", "[]"),
+        )
+
+    failed = False
+    for key, value in settings:
+        result = run(
+            ["openclaw", "config", "set", key, value],
+            check=False,
+            capture=True,
+        )
+        if result.returncode != 0:
+            warn(f"Could not set {key} in OpenClaw config")
+            failed = True
+    if not failed:
+        ok("OpenClaw MCP config: ~/.openclaw/openclaw.json (restart the gateway)")
+    else:
+        warn("Some OpenClaw MCP entries could not be written")
+
+
 def install_openclaw() -> None:
     """Instala OpenClaw desde los repositorios de Fedora (paquete `openclaw`)."""
     if not INSTALL_OPENCLAW:
-        dim("OpenClaw skipped (--no-openclaw).")
+        dim("OpenClaw skipped (--no-openclaw or deselected).")
         return
 
     log("Installing OpenClaw from Fedora repositories")
@@ -2349,276 +2706,340 @@ def install_openclaw() -> None:
 def install_workstation() -> None:
     global GHIDRA_DIR
 
-    log("Refreshing Fedora metadata")
-    run(["dnf", "check-update", "--refresh", "-y"], sudo=True, check=False)
+    with progress("paquetes base"):
+        log("Refreshing Fedora metadata")
+        run(["dnf", "check-update", "--refresh", "-y"], sudo=True, check=False)
 
-    log("Installing base packages")
-    base_packages = [
-        "dnf-plugins-core",
-        "git",
-        "curl",
-        "tar",
-        "unzip",
-        "procps-ng",
-        "python3",
-        "uv",
-        "libsecret",
-        "gnome-keyring",
-        "zenity",
-        "pinentry-gnome3",
-    ]
-    # Los paquetes GL cambiaron de nombre entre releases de Fedora. Probamos
-    # primero el nombre histórico y después el proveedor actual (libglvnd).
-    egl_package = first_available_package("mesa-libEGL", "libglvnd-egl")
-    gles_package = first_available_package("mesa-libGLES", "libglvnd-gles")
-    for package in (egl_package, gles_package):
-        if package:
-            base_packages.append(package)
+        log("Installing base packages")
+        base_packages = [
+            "dnf-plugins-core",
+            "git",
+            "curl",
+            "tar",
+            "unzip",
+            "procps-ng",
+            "python3",
+            "uv",
+            "libsecret",
+            "gnome-keyring",
+            "zenity",
+            "pinentry-gnome3",
+        ]
+        # Los paquetes GL cambiaron de nombre entre releases de Fedora. Probamos
+        # primero el nombre histórico y después el proveedor actual (libglvnd).
+        egl_package = first_available_package("mesa-libEGL", "libglvnd-egl")
+        gles_package = first_available_package("mesa-libGLES", "libglvnd-gles")
+        for package in (egl_package, gles_package):
+            if package:
+                base_packages.append(package)
+            else:
+                warn("No EGL/GLES provider found; OpenCode may not render correctly")
+        if have("node") and have("npm"):
+            dim("Node.js and npm are already installed; skipping dnf Node packages")
+        elif pkg_available("nodejs22") and pkg_available("nodejs22-npm"):
+            # En Fedora reciente el metapaquete `nodejs` puede chocar con
+            # nodejs22-bin, que ya provee los symlinks node/npm sin versión.
+            base_packages.extend(["nodejs22", "nodejs22-npm"])
         else:
-            warn("No EGL/GLES provider found; OpenCode may not render correctly")
-    if have("node") and have("npm"):
-        dim("Node.js and npm are already installed; skipping dnf Node packages")
-    elif pkg_available("nodejs22") and pkg_available("nodejs22-npm"):
-        # En Fedora reciente el metapaquete `nodejs` puede chocar con
-        # nodejs22-bin, que ya provee los symlinks node/npm sin versión.
-        base_packages.extend(["nodejs22", "nodejs22-npm"])
-    else:
-        base_packages.extend(["nodejs", "npm"])
+            base_packages.extend(["nodejs", "npm"])
 
-    # Un paquete renombrado o ausente en la release de turno no debe abortar
-    # toda la instalación: se omite con un aviso y se sigue.
-    available: list[str] = []
-    unavailable: list[str] = []
-    for package in base_packages:
-        (available if pkg_available(package) else unavailable).append(package)
-    if unavailable:
-        warn("Not available in this Fedora release, skipping: " + ", ".join(unavailable))
-    if available:
-        run(
-            [
-                "dnf",
-                "install",
-                "-y",
-                "--setopt=install_weak_deps=False",
-                *available,
-            ],
-            sudo=True,
-        )
-        dnf_upgrade(available)
-
-    # Si zenity/pinentry se acaban de instalar, desde acá sudo ya usa el diálogo.
-    configure_sudo_gui()
-
-    install_desktop_plus()
-    install_openclaw()
-
-    log("Selecting a JDK")
-    java_pkg = ""
-    for candidate in (
-        "java-25-openjdk-devel",
-        "java-21-openjdk-devel",
-        "java-latest-openjdk-devel",
-    ):
-        if pkg_available(candidate):
-            java_pkg = candidate
-            break
-    if java_pkg:
-        run(
-            [
-                "dnf",
-                "install",
-                "-y",
-                "--setopt=install_weak_deps=False",
-                java_pkg,
-            ],
-            sudo=True,
-        )
-        ok(f"JDK installed: {java_pkg}")
-        dnf_upgrade([java_pkg])
-    else:
-        warn("No JDK package found. Ghidra needs Java 21+.")
-
-    log("Installing Node.js 24 packages when available")
-    if pkg_available("nodejs24"):
-        run(
-            [
-                "dnf",
-                "install",
-                "-y",
-                "--setopt=install_weak_deps=False",
-                "nodejs24",
-                "nodejs24-npm",
-            ],
-            sudo=True,
-        )
-        dnf_upgrade(["nodejs24", "nodejs24-npm"])
-    else:
-        warn(
-            "nodejs24 is not available in this Fedora release; "
-            "romdevtools needs Node 24."
-        )
-
-    log(f"Installing Ghidra from COPR {GHIDRA_COPR}")
-    if pkg_installed("ghidra"):
-        ok("Ghidra is already installed")
-        if not pkg_available("ghidra"):
+        # Un paquete renombrado o ausente en la release de turno no debe abortar
+        # toda la instalación: se omite con un aviso y se sigue.
+        available: list[str] = []
+        unavailable: list[str] = []
+        for package in base_packages:
+            (available if pkg_available(package) else unavailable).append(package)
+        if unavailable:
+            warn(
+                "Not available in this Fedora release, skipping: "
+                + ", ".join(unavailable)
+            )
+        if available:
             run(
+                [
+                    "dnf",
+                    "install",
+                    "-y",
+                    "--setopt=install_weak_deps=False",
+                    *available,
+                ],
+                sudo=True,
+            )
+            dnf_upgrade(available)
+
+        # Si zenity/pinentry se acaban de instalar, desde acá sudo ya usa el diálogo.
+        configure_sudo_gui()
+
+    with progress("Desktop Plus"):
+        install_desktop_plus()
+    with progress("OpenClaw"):
+        install_openclaw()
+    with progress("Pi"):
+        install_pi()
+
+    with progress("JDK"):
+        log("Selecting a JDK")
+        java_pkg = ""
+        for candidate in (
+            "java-25-openjdk-devel",
+            "java-21-openjdk-devel",
+            "java-latest-openjdk-devel",
+        ):
+            if pkg_available(candidate):
+                java_pkg = candidate
+                break
+        if java_pkg:
+            run(
+                [
+                    "dnf",
+                    "install",
+                    "-y",
+                    "--setopt=install_weak_deps=False",
+                    java_pkg,
+                ],
+                sudo=True,
+            )
+            ok(f"JDK installed: {java_pkg}")
+            dnf_upgrade([java_pkg])
+        else:
+            warn("No JDK package found. Ghidra needs Java 21+.")
+
+    with progress("Node 24"):
+        log("Installing Node.js 24 packages when available")
+        if pkg_available("nodejs24"):
+            run(
+                [
+                    "dnf",
+                    "install",
+                    "-y",
+                    "--setopt=install_weak_deps=False",
+                    "nodejs24",
+                    "nodejs24-npm",
+                ],
+                sudo=True,
+            )
+            dnf_upgrade(["nodejs24", "nodejs24-npm"])
+        else:
+            warn(
+                "nodejs24 is not available in this Fedora release; "
+                "romdevtools needs Node 24."
+            )
+
+    with progress("Ghidra"):
+        log(f"Installing Ghidra from COPR {GHIDRA_COPR}")
+        if pkg_installed("ghidra"):
+            ok("Ghidra is already installed")
+            if not pkg_available("ghidra"):
+                run(
+                    ["dnf", "copr", "enable", "-y", GHIDRA_COPR],
+                    sudo=True,
+                    check=False,
+                )
+            dnf_upgrade(["ghidra"])
+        elif (
+            Path("/usr/lib64/ghidra/support/analyzeHeadless").is_file()
+            or have("ghidra-analyzeHeadless")
+        ):
+            ok("Ghidra is already installed")
+        else:
+            enabled = run(
                 ["dnf", "copr", "enable", "-y", GHIDRA_COPR],
                 sudo=True,
                 check=False,
             )
-        dnf_upgrade(["ghidra"])
-    elif (
-        Path("/usr/lib64/ghidra/support/analyzeHeadless").is_file()
-        or have("ghidra-analyzeHeadless")
-    ):
-        ok("Ghidra is already installed")
-    else:
-        enabled = run(
-            ["dnf", "copr", "enable", "-y", GHIDRA_COPR],
-            sudo=True,
-            check=False,
-        )
-        installed = False
-        if enabled.returncode == 0:
-            installed = (
-                run(["dnf", "install", "-y", "ghidra"], sudo=True, check=False).returncode
-                == 0
-            )
-        if installed:
-            ok("Ghidra installed from COPR")
+            installed = False
+            if enabled.returncode == 0:
+                installed = (
+                    run(
+                        ["dnf", "install", "-y", "ghidra"],
+                        sudo=True,
+                        check=False,
+                    ).returncode
+                    == 0
+                )
+            if installed:
+                ok("Ghidra installed from COPR")
+            else:
+                warn(
+                    f"Could not install Ghidra from COPR {GHIDRA_COPR}; "
+                    "install it manually and re-run"
+                )
+
+        if Path("/usr/lib64/ghidra/support/analyzeHeadless").is_file():
+            GHIDRA_DIR = "/usr/lib64/ghidra"
+        elif Path("/usr/local/bin/ghidra-analyzeHeadless").is_file():
+            GHIDRA_DIR = "/opt/ghidra"
+        elif Path("/opt/ghidra/support/analyzeHeadless").is_file():
+            GHIDRA_DIR = "/opt/ghidra"
         else:
-            warn(
-                f"Could not install Ghidra from COPR {GHIDRA_COPR}; "
-                "install it manually and re-run"
-            )
+            GHIDRA_DIR = "/usr/lib64/ghidra"
+            warn(f"Could not verify the Ghidra path; assuming {GHIDRA_DIR}")
+        ok(f"Ghidra directory: {GHIDRA_DIR}")
 
-    if Path("/usr/lib64/ghidra/support/analyzeHeadless").is_file():
-        GHIDRA_DIR = "/usr/lib64/ghidra"
-    elif Path("/usr/local/bin/ghidra-analyzeHeadless").is_file():
-        GHIDRA_DIR = "/opt/ghidra"
-    elif Path("/opt/ghidra/support/analyzeHeadless").is_file():
-        GHIDRA_DIR = "/opt/ghidra"
+    if INSTALL_OPENCODE:
+        with progress("OpenCode"):
+            install_opencode_desktop()
+            if WITH_CLI:
+                log("Installing the OpenCode terminal CLI")
+                if (
+                    have("opencode")
+                    or Path("~/.opencode/bin/opencode").expanduser().is_file()
+                ):
+                    ok("OpenCode CLI is already installed")
+                else:
+                    request = urllib.request.Request(
+                        OPENCODE_CLI_INSTALL,
+                        headers={"User-Agent": f"recomp-guide/{SCRIPT_VERSION}"},
+                    )
+                    with urllib.request.urlopen(request, timeout=60) as response:
+                        script = response.read().decode("utf-8", "replace")
+                    run(["bash"], input_text=script)
+                    ok("OpenCode CLI installed")
     else:
-        GHIDRA_DIR = "/usr/lib64/ghidra"
-        warn(f"Could not verify the Ghidra path; assuming {GHIDRA_DIR}")
-    ok(f"Ghidra directory: {GHIDRA_DIR}")
-
-    install_opencode_desktop()
-
-    if WITH_CLI:
-        log("Installing the OpenCode terminal CLI")
-        if have("opencode") or Path("~/.opencode/bin/opencode").expanduser().is_file():
-            ok("OpenCode CLI is already installed")
-        else:
-            request = urllib.request.Request(
-                OPENCODE_CLI_INSTALL,
-                headers={"User-Agent": f"recomp-guide/{SCRIPT_VERSION}"},
-            )
-            with urllib.request.urlopen(request, timeout=60) as response:
-                script = response.read().decode("utf-8", "replace")
-            run(["bash"], input_text=script)
-            ok("OpenCode CLI installed")
+        dim("OpenCode Desktop skipped (--no-opencode or deselected).")
     ensure_path_line()
 
-    install_mcp_proxy()
+    with progress("mcp-proxy"):
+        install_mcp_proxy()
 
-    log("Installing REA")
-    run(["npm", "config", "set", "prefix", str(NPM_GLOBAL)], check=False)
-    if run(["npm", "install", "--global", "rea-agents"], check=False).returncode != 0:
-        warn("npm install rea-agents failed; keeping the existing installation")
-
-    rea_bin = NPM_GLOBAL / "bin" / "rea"
-    if rea_bin.is_file():
-        log("Installing the REA agent skill")
+    with progress("REA"):
+        log("Installing REA")
+        run(["npm", "config", "set", "prefix", str(NPM_GLOBAL)], check=False)
         if (
             run(
-                [str(rea_bin), "setup", "--yes", "--skill-client", "opencode"],
+                ["npm", "install", "--global", "rea-agents"],
                 check=False,
             ).returncode
             != 0
         ):
-            warn(
-                "Could not install the REA skill; run: "
-                "rea setup --yes --skill-client opencode"
-            )
+            warn("npm install rea-agents failed; keeping the existing installation")
 
-    log("Installing romdevtools")
-    node24 = ""
-    if have("npm-24"):
-        node24 = "/usr/bin/node-24"
-        if not node_ok(node24):
-            # Just after dnf installs nodejs24, ldconfig may still resolve an
-            # older libuv (undefined symbol uv_tcp_keepalive_ex).
-            run(["ldconfig"], sudo=True, check=False)
-        if not node_ok(node24):
-            warn(f"{node24} is broken; trying to upgrade Node 24 and libuv")
-            run(
-                ["dnf", "upgrade", "-y", "nodejs24", "nodejs24-libs", "libuv"],
-                sudo=True,
-                check=False,
-            )
-        if not node_ok(node24):
-            warn("node-24 is still broken; romdevtools cannot be installed")
-            node24 = ""
-        else:
-            npm_allow_scripts("npm-24")
-            run(["npm-24", "config", "set", "prefix", str(NPM_GLOBAL)], check=False)
+    rea_bin = NPM_GLOBAL / "bin" / "rea"
+    if rea_bin.is_file() and INSTALL_OPENCODE:
+        with progress("REA skill"):
+            log("Installing the REA agent skill")
             if (
                 run(
-                    ["npm-24", "install", "--global", "romdevtools"], check=False
+                    [str(rea_bin), "setup", "--yes", "--skill-client", "opencode"],
+                    check=False,
+                ).returncode
+                != 0
+            ):
+                warn(
+                    "Could not install the REA skill; run: "
+                    "rea setup --yes --skill-client opencode"
+                )
+    elif not INSTALL_OPENCODE:
+        dim("REA skill for OpenCode skipped (OpenCode not selected).")
+
+    with progress("romdev"):
+        log("Installing romdevtools")
+        node24 = ""
+        if have("npm-24"):
+            node24 = "/usr/bin/node-24"
+            if not node_ok(node24):
+                # Just after dnf installs nodejs24, ldconfig may still resolve an
+                # older libuv (undefined symbol uv_tcp_keepalive_ex).
+                run(["ldconfig"], sudo=True, check=False)
+            if not node_ok(node24):
+                warn(f"{node24} is broken; trying to upgrade Node 24 and libuv")
+                run(
+                    [
+                        "dnf",
+                        "upgrade",
+                        "-y",
+                        "nodejs24",
+                        "nodejs24-libs",
+                        "libuv",
+                    ],
+                    sudo=True,
+                    check=False,
+                )
+            if not node_ok(node24):
+                warn("node-24 is still broken; romdevtools cannot be installed")
+                node24 = ""
+            else:
+                npm_allow_scripts("npm-24")
+                run(
+                    ["npm-24", "config", "set", "prefix", str(NPM_GLOBAL)],
+                    check=False,
+                )
+                if (
+                    run(
+                        ["npm-24", "install", "--global", "romdevtools"],
+                        check=False,
+                    ).returncode
+                    != 0
+                ):
+                    warn(
+                        "npm install romdevtools failed; keeping the existing installation"
+                    )
+        elif have("node") and node_major("node") >= 24:
+            npm_allow_scripts("npm")
+            run(["npm", "config", "set", "prefix", str(NPM_GLOBAL)], check=False)
+            if (
+                run(
+                    ["npm", "install", "--global", "romdevtools"], check=False
                 ).returncode
                 != 0
             ):
                 warn("npm install romdevtools failed; keeping the existing installation")
-    elif have("node") and node_major("node") >= 24:
-        npm_allow_scripts("npm")
-        run(["npm", "config", "set", "prefix", str(NPM_GLOBAL)], check=False)
-        if run(["npm", "install", "--global", "romdevtools"], check=False).returncode != 0:
-            warn("npm install romdevtools failed; keeping the existing installation")
-        node24 = shutil.which("node") or ""
-    else:
-        warn("Node 24 is required for romdevtools and was not found.")
+            node24 = shutil.which("node") or ""
+        else:
+            warn("Node 24 is required for romdevtools and was not found.")
 
-    server_js = (
-        NPM_GLOBAL / "lib" / "node_modules" / "romdevtools" / "src" / "mcp" / "server.js"
-    )
-    if node24 and server_js.is_file():
-        write_romdev_server(node24)
-        ok(f"romdev-server launcher created with {node24}")
-    else:
-        warn("romdev-server launcher not created: romdevtools is missing")
+        server_js = (
+            NPM_GLOBAL
+            / "lib"
+            / "node_modules"
+            / "romdevtools"
+            / "src"
+            / "mcp"
+            / "server.js"
+        )
+        if node24 and server_js.is_file():
+            write_romdev_server(node24)
+            ok(f"romdev-server launcher created with {node24}")
+        else:
+            warn("romdev-server launcher not created: romdevtools is missing")
 
     setup_github_mcp()
 
-    log("Writing OpenCode configuration")
-    merge_opencode_config(OPENCODE_CONFIG)
-    ok(f"OpenCode config: {OPENCODE_CONFIG}")
+    with progress("configuración y verificación", verb="Preparando", done="lista"):
+        if INSTALL_OPENCODE:
+            log("Writing OpenCode configuration")
+            merge_opencode_config(OPENCODE_CONFIG)
+            ok(f"OpenCode config: {OPENCODE_CONFIG}")
+        else:
+            dim("OpenCode configuration skipped (OpenCode not selected).")
 
-    log("Writing launchers")
-    write_service_launchers()
-    ok("Launchers: recomp-start-mcp, recomp-start-romdev, recomp-doctor")
+        write_pi_mcp_config()
+        write_openclaw_mcp_config()
 
-    write_doctor()
+        log("Writing launchers")
+        write_service_launchers()
+        ok("Launchers: recomp-start-mcp, recomp-start-romdev, recomp-doctor")
 
-    if INSTALL_SERVICES:
-        write_service_units()
+        write_doctor()
 
-    log("Running rea doctor (informational)")
-    if rea_bin.is_file():
-        env = dict(os.environ)
-        env["GHIDRA_INSTALL_DIR"] = GHIDRA_DIR
-        if (
-            run(
-                [str(rea_bin), "doctor", "--provider", "ghidra"],
-                check=False,
-                env=env,
-            ).returncode
-            != 0
-        ):
-            warn("rea doctor reported a problem")
+        if INSTALL_SERVICES:
+            write_service_units()
 
-    verify_mcp_stack()
+        log("Running rea doctor (informational)")
+        if rea_bin.is_file():
+            env = dict(os.environ)
+            env["GHIDRA_INSTALL_DIR"] = GHIDRA_DIR
+            if (
+                run(
+                    [str(rea_bin), "doctor", "--provider", "ghidra"],
+                    check=False,
+                    env=env,
+                ).returncode
+                != 0
+            ):
+                warn("rea doctor reported a problem")
+
+        verify_mcp_stack()
 
 
 def node_major(binary: str) -> int:
@@ -2643,8 +3064,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="./run.py",
         description=(
-            "Installs OpenCode Desktop, the Ghidra/REA, romdev and GitHub MCP "
-            "servers, Desktop Plus and OpenClaw on Fedora Workstation."
+            "Installs OpenCode Desktop, Pi, OpenClaw, Desktop Plus and the "
+            "Ghidra/REA, romdev and GitHub MCP servers on Fedora Workstation."
         ),
         epilog=f"Repository: {REPO_URL}",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -2659,6 +3080,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--dry-run", action="store_true", help="print the plan and exit"
+    )
+    parser.add_argument(
+        "-v",
+        "-verbose",
+        "--verbose",
+        action="store_true",
+        help="show the full installer output (default: quiet; everything goes to the log)",
     )
     parser.add_argument(
         "--uninstall-all",
@@ -2700,6 +3128,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="also install the OpenCode terminal CLI",
     )
     parser.add_argument(
+        "--no-opencode",
+        action="store_true",
+        help="do not install OpenCode Desktop (interactive runs ask instead)",
+    )
+    parser.add_argument(
+        "--no-pi",
+        action="store_true",
+        help="do not install the Pi coding agent (interactive runs ask instead)",
+    )
+    parser.add_argument(
         "--no-openclaw",
         action="store_true",
         help="do not install OpenClaw from Fedora",
@@ -2708,6 +3146,84 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--version", action="version", version=f"recomp-guide {SCRIPT_VERSION}"
     )
     return parser.parse_args(argv)
+
+
+APP_CHOICES = {
+    "opencode": "OpenCode Desktop (GUI agent)",
+    "pi": "Pi coding agent (CLI)",
+    "openclaw": "OpenClaw personal assistant",
+}
+
+
+def selected_apps() -> list[str]:
+    return [
+        name
+        for name, enabled in (
+            ("opencode", INSTALL_OPENCODE),
+            ("pi", INSTALL_PI),
+            ("openclaw", INSTALL_OPENCLAW),
+        )
+        if enabled
+    ]
+
+
+def choose_apps() -> None:
+    """En una sesión interactiva, pregunta qué agentes quiere instalar."""
+    global INSTALL_OPENCODE, INSTALL_PI, INSTALL_OPENCLAW
+
+    if ASSUME_YES or not sys.stdin.isatty():
+        return
+
+    print()
+    print_bold("Select the agents/apps to install")
+    for number, (name, description) in enumerate(APP_CHOICES.items(), 1):
+        print(f"  {number}) {name:<10} {description}")
+    print('  Enter or "all" = all three; "none" = none.')
+    print('  You can also type numbers or names, e.g. "1,3" or "pi openclaw".')
+
+    chosen: set[str] | None = None
+    for _ in range(3):
+        try:
+            answer = input("Apps [all]: ").strip().lower()
+        except EOFError:
+            answer = "all"
+        if not answer or answer in ("all", "todos", "*"):
+            chosen = set(APP_CHOICES)
+            break
+        if answer in ("none", "ninguno", "n"):
+            chosen = set()
+            break
+
+        tokens = answer.replace(",", " ").split()
+        parsed: set[str] = set()
+        unknown: list[str] = []
+        for token in tokens:
+            if token.isdigit():
+                index = int(token)
+                if 1 <= index <= len(APP_CHOICES):
+                    parsed.add(list(APP_CHOICES)[index - 1])
+                else:
+                    unknown.append(token)
+            elif token in APP_CHOICES:
+                parsed.add(token)
+            elif token.startswith("-") and token[1:] in APP_CHOICES:
+                parsed.discard(token[1:])
+            else:
+                unknown.append(token)
+        if unknown:
+            warn("Unrecognized selection: " + ", ".join(unknown))
+            continue
+        chosen = parsed
+        break
+
+    if chosen is None:
+        warn("Could not read the selection; installing all three")
+        chosen = set(APP_CHOICES)
+
+    INSTALL_OPENCODE = "opencode" in chosen
+    INSTALL_PI = "pi" in chosen
+    INSTALL_OPENCLAW = "openclaw" in chosen
+    dim("Selected: " + (", ".join(selected_apps()) or "none"))
 
 
 def say_common(os_release: dict[str, str]) -> None:
@@ -2725,6 +3241,7 @@ def say_common(os_release: dict[str, str]) -> None:
 
 def dry_run_plan() -> None:
     print("Plan for Fedora Workstation:")
+    print("  Apps: " + (", ".join(selected_apps()) or "none"))
     print(
         "  1. Install dnf-plugins-core, git, curl, tar, unzip, procps-ng, "
         "python3, uv,\n     libsecret, gnome-keyring, zenity, "
@@ -2740,20 +3257,26 @@ def dry_run_plan() -> None:
         "(Fedora does not ship it in the base repositories)."
     )
     print(
-        f"  5. Check the latest OpenCode release on GitHub ({OPENCODE_REPO}), "
-        "verify its SHA256SUMS and install/update the desktop RPM."
+        "  5. "
+        + (
+            f"Check the latest OpenCode release on GitHub ({OPENCODE_REPO}), "
+            "verify its SHA256SUMS and install/update the desktop RPM."
+            if INSTALL_OPENCODE
+            else "Skip OpenCode Desktop (--no-opencode or deselected)."
+        )
     )
     print(
         "  6. "
         + (
             "Also install the OpenCode terminal CLI."
-            if WITH_CLI
+            if INSTALL_OPENCODE and WITH_CLI
             else "Skip the terminal CLI (use --with-cli to add it)."
         )
     )
     print(
-        "  7. Install mcp-proxy (uv), rea-agents + the REA skill, "
-        "romdevtools (npm-24)."
+        "  7. Install mcp-proxy (uv), rea-agents "
+        + ("+ the REA skill " if INSTALL_OPENCODE else "(skill skipped) ")
+        + "and romdevtools (npm-24)."
     )
     print("  8. Create ~/.local/bin/romdev-server.")
     print(
@@ -2765,7 +3288,14 @@ def dry_run_plan() -> None:
             else "Skip the GitHub MCP server (--no-github)."
         )
     )
-    print(" 10. Write ~/.config/opencode/opencode.json.")
+    print(
+        " 10. "
+        + (
+            "Write ~/.config/opencode/opencode.json."
+            if INSTALL_OPENCODE
+            else "Skip ~/.config/opencode/opencode.json (OpenCode not selected)."
+        )
+    )
     print(
         " 11. Create ~/.local/bin/recomp-start-mcp, recomp-start-romdev, "
         "recomp-start-github and recomp-doctor."
@@ -2783,18 +3313,29 @@ def dry_run_plan() -> None:
     print(
         " 15. "
         + (
-            "Install OpenClaw from the Fedora repositories (dnf install openclaw)."
+            f"Check the latest Pi release on GitHub ({PI_REPO}), verify its "
+            "SHA256SUMS and install/update ~/.local/bin/pi."
+            if INSTALL_PI
+            else "Skip Pi (--no-pi or deselected)."
+        )
+    )
+    print(
+        " 16. "
+        + (
+            "Install OpenClaw from the Fedora repositories (dnf install openclaw) "
+            "and register rea, romdev and github in its config."
             if INSTALL_OPENCLAW
-            else "Skip OpenClaw (--no-openclaw)."
+            else "Skip OpenClaw (--no-openclaw or deselected)."
         )
     )
 
 
 def main(argv: list[str] | None = None) -> int:
     global ASSUME_YES, CONFIRM_INSTALL, DRY_RUN, INSTALL_SERVICES
-    global UNINSTALL_ALL, UNINSTALL_COMPONENT, UNINSTALL_SERVICES
+    global UNINSTALL_ALL, UNINSTALL_COMPONENT, UNINSTALL_SERVICES, VERBOSE
+    global _TEE
     global TOKEN_RESET, INSTALL_GITHUB, WITH_CLI, ARCH, LOG_FILE
-    global INSTALL_OPENCLAW
+    global INSTALL_OPENCODE, INSTALL_PI, INSTALL_OPENCLAW
 
     if sys.version_info < (3, 10):
         print("recomp-guide requires Python 3.10 or newer.", file=sys.stderr)
@@ -2804,12 +3345,15 @@ def main(argv: list[str] | None = None) -> int:
     ASSUME_YES = args.yes
     CONFIRM_INSTALL = args.confirm
     DRY_RUN = args.dry_run
+    VERBOSE = args.verbose
     INSTALL_SERVICES = not args.no_services
     UNINSTALL_ALL = args.uninstall_all
     UNINSTALL_COMPONENT = args.uninstall or ""
     UNINSTALL_SERVICES = args.uninstall_services
     TOKEN_RESET = args.token_reset
     INSTALL_GITHUB = not args.no_github
+    INSTALL_OPENCODE = not args.no_opencode
+    INSTALL_PI = not args.no_pi
     INSTALL_OPENCLAW = not args.no_openclaw
     WITH_CLI = args.with_cli
 
@@ -2842,6 +3386,7 @@ def main(argv: list[str] | None = None) -> int:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     LOG_FILE = CACHE_DIR / time.strftime("install-%Y%m%d-%H%M%S.log")
     tee = Tee(LOG_FILE)
+    _TEE = tee
     try:
         if not DRY_RUN:
             configure_sudo_gui()
@@ -2856,6 +3401,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     finally:
         tee.close()
+        _TEE = None
 
 
 def _main(os_release: dict[str, str]) -> int:
@@ -2905,16 +3451,18 @@ def _main(os_release: dict[str, str]) -> int:
             log("Token reset plan")
             print(f"  clear GitHub token from GNOME Keyring ({SECRET_SERVICE})")
             print(f"  remove github entry from {OPENCODE_CONFIG}")
-            for path in find_legacy_env_files():
-                print(f"  ask before removing {path}")
+            print(f"  remove github entry from {PI_CONFIG_DIR / 'agent' / 'mcp.json'}")
+            print("  remove github entry from ~/.openclaw/openclaw.json")
             print()
             dim("Dry run: nothing was changed.")
             return 0
-        if not confirm("Remove the stored GitHub token and its OpenCode entry?"):
+        if not confirm("Remove the stored GitHub token and its entries in all agents?"):
             log("Cancelled.")
             return 0
         reset_github_token()
         return 0
+
+    choose_apps()
 
     if DRY_RUN:
         dry_run_plan()
@@ -2945,16 +3493,27 @@ def _main(os_release: dict[str, str]) -> int:
     print("  2. Check the environment:")
     print("       ~/.local/bin/recomp-doctor")
     print()
-    print("  3. Open the OpenCode desktop app (menu → OpenCode) and run /reload, then /mcp.")
-    print("     If the app was already open before the servers started, opencode caches the")
-    print("     failure: restart the app (or run /reload) with the servers already running.")
-    print("     On Workstation the GUI binary is /opt/OpenCode/ai.opencode.")
+    if INSTALL_OPENCODE:
+        print("  3. Open the OpenCode desktop app (menu → OpenCode) and run /reload, then /mcp.")
+        print("     If the app was already open before the servers started, opencode caches the")
+        print("     failure: restart the app (or run /reload) with the servers already running.")
+        print("     On Workstation the GUI binary is /opt/OpenCode/ai.opencode.")
+    if INSTALL_PI:
+        print("  3b. Start Pi with `pi`; it already has rea, romdev and github as MCP servers.")
+    if INSTALL_OPENCLAW:
+        print("  3c. OpenClaw has the same MCPs in ~/.openclaw/openclaw.json; restart its")
+        print("      gateway to load them (`openclaw mcp reload` or restart the gateway).")
     print()
     print("  4. Smoke test:")
     print('       "Use rea to open /usr/bin/ls and show me the binary_overview."')
     print()
     print_bold("Config")
-    print(f"  {OPENCODE_CONFIG}")
+    if INSTALL_OPENCODE:
+        print(f"  {OPENCODE_CONFIG}")
+    if INSTALL_PI:
+        print(f"  {PI_CONFIG_DIR / 'agent' / 'mcp.json'}")
+    if INSTALL_OPENCLAW:
+        print("  ~/.openclaw/openclaw.json")
     print()
     print_bold("Docs")
     print(f"  {REPO_URL}")
