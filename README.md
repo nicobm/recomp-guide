@@ -589,6 +589,63 @@ Después de escribir la config, reiniciá el gateway (o corré `openclaw mcp rel
 los cambios tomen efecto. Para actualizarlo: `sudo dnf upgrade openclaw`. Si no querés
 OpenClaw, usá `python3 run.py --no-openclaw`.
 
+##### Control UI (gateway web)
+
+El RPM de Fedora instala **solo el CLI**: no hay ícono en Activities ni archivo `.desktop`.
+La “GUI” de OpenClaw en Linux es la **Control UI**, un servidor web que el gateway levanta en
+`127.0.0.1:18789`. `run.py` la activa automáticamente así:
+
+```bash
+# 1. Habilita el modo local (crea ~/.openclaw/openclaw.json y un token de gateway).
+openclaw config set gateway.mode local
+
+# 2. Registra el servicio de usuario (systemd --user).
+openclaw gateway install
+# → ~/.config/systemd/user/openclaw-gateway.service
+
+# 3. Lo habilita y arranca, esperando a que pase el chequeo de salud.
+openclaw gateway start
+openclaw gateway status
+# → Runtime: running ... Connectivity probe: ok
+
+# 4. Abre la UI en el navegador con el token ya pegado en la URL.
+openclaw dashboard
+# → http://127.0.0.1:18789/
+```
+
+Todo eso corre dentro de la línea de progreso `Preparando Control UI de OpenClaw...` cuando
+`run.py` va en modo silencioso. Si querés ver los comandos completos, corré
+`python3 run.py -v`.
+
+Puntos importantes:
+
+- El gateway escucha **solo en loopback**. Para acceder desde el celular necesitás un túnel,
+  Tailscale o un reverse proxy con HTTPS; no lo expongas directo.
+- La UI abre aunque no haya modelo configurado: en ese caso `openclaw gateway status` dice
+  `Capability: connected-no-operator-scope`. Para chatear, cargá primero un proveedor, por
+  ejemplo `openclaw onboard --auth-choice opencode-go` y
+  `openclaw models set opencode-go/kimi-k2.7-code`.
+##### Dar de baja el gateway
+
+Solo pararlo, conservando configuración y memoria:
+
+```bash
+openclaw gateway stop --force      # --force hace falta en shell no interactiva
+openclaw gateway status            # Runtime: stopped
+```
+
+Sacar el servicio (pero dejar `~/.openclaw`):
+
+```bash
+openclaw gateway uninstall
+systemctl --user status openclaw-gateway.service   # Unit not found
+```
+
+`run.py --uninstall openclaw` (o `--uninstall-all`) hace las tres cosas: `gateway stop --force`,
+`gateway uninstall`, borra `~/.config/systemd/user/openclaw-gateway.service`, corre
+`systemctl --user daemon-reload` y después elimina `~/.openclaw` con configuración, MCP y
+memoria. Para volver a levantarlo después, corré `python3 run.py` de nuevo.
+
 #### 6.11 Pi (coding agent)
 
 `run.py` instala **Pi** desde la última release de
@@ -870,8 +927,23 @@ python3 run.py --uninstall-all
 python3 run.py --uninstall-services
 ```
 
-Cada `--uninstall <componente>` cierra los procesos de ese componente antes de borrarlo y
-borra también sus directorios de configuración/estado, si existen. `--uninstall-all` empieza
+`python3 run.py --uninstall openclaw` es especial: en sesión interactiva **muestra un menú**
+antes de tocar nada:
+
+```text
+¿Qué querés hacer con OpenClaw?
+  1) all      Desinstalar todo: gateway, paquete RPM y ~/.openclaw
+  2) gateway  Solo dar de baja el gateway web (mantiene paquete y datos)
+  3) package  Quitar el paquete y el gateway, conservar ~/.openclaw
+  4) data     Borrar solo ~/.openclaw (config, MCP y memoria)
+  Enter o "cancel" = no hacer nada.
+```
+
+Con `--yes` no hay menú y se aplica `all` (desinstalación completa). `--uninstall-all` también
+usa `all` para OpenClaw.
+
+Los demás `--uninstall <componente>` cierran los procesos de ese componente antes de borrarlo y
+borran también sus directorios de configuración/estado, si existen. `--uninstall-all` empieza
 deteniendo y eliminando los servicios systemd de usuario (`recomp-mcp.service` y
 `recomp-romdev.service`), después cierra y desinstala cada componente, y al final hace un
 repaso de los servicios. Por ejemplo:

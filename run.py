@@ -39,7 +39,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-SCRIPT_VERSION = "3.7.1"
+SCRIPT_VERSION = "3.7.3"
 REPO_URL = "https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL = "https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.py"
 OPENCODE_REPO = "anomalyco/opencode"
@@ -98,6 +98,7 @@ CONFIRM_INSTALL = False
 DRY_RUN = False
 VERBOSE = False
 UPDATE_MODE = False
+OPENCLAW_UNINSTALL_MODE = "all"
 PROGRESS_ACTIVE = False
 _PROGRESS_ERRORS: list[str] = []
 INSTALL_SERVICES = True
@@ -950,7 +951,7 @@ UNINSTALL_DESCRIPTIONS = {
     "mcp-proxy": "remove mcp-proxy and its launcher symlinks",
     "ghidra": "remove ghidra and the davidgf/ghidra COPR repository",
     "desktop-plus": "remove desktop-plus and its RPM repository",
-    "openclaw": "remove openclaw and leftover AppImage launchers",
+    "openclaw": "remove openclaw, its gateway service and leftover AppImage launchers",
     "nodejs24": "remove nodejs24 and nodejs24-npm",
     "jdk": "remove the OpenJDK devel package used by Ghidra",
     "services": "remove both systemd user services",
@@ -1277,22 +1278,52 @@ def uninstall_desktop_plus() -> None:
     remove_desktop_plus_repo()
 
 
-def uninstall_openclaw() -> None:
-    # Evita que el gateway siga corriendo mientras se borra ~/.openclaw.
+def uninstall_openclaw(mode: str = "all") -> None:
+    """Baja OpenClaw según el modo elegido en el menú."""
+    if mode not in ("all", "gateway", "package", "data"):
+        mode = "all"
+
+    # Siempre paramos el gateway antes de tocar archivos o el paquete.
     kill_component_processes(("openclaw",))
-    if pkg_installed("openclaw"):
-        if run(["dnf", "remove", "-y", "openclaw"], sudo=True, check=False).returncode == 0:
-            ok("openclaw removed")
+    if have("openclaw"):
+        run(
+            ["openclaw", "gateway", "stop", "--force"],
+            check=False,
+            capture=True,
+        )
+        if mode in ("all", "gateway", "package"):
+            run(["openclaw", "gateway", "uninstall"], check=False, capture=True)
+
+    # En modo "data" el servicio queda instalado; en los otros se quita.
+    if mode != "data":
+        remove_service_unit("openclaw-gateway.service")
+
+    if mode in ("all", "package"):
+        if pkg_installed("openclaw"):
+            if (
+                run(
+                    ["dnf", "remove", "-y", "openclaw"],
+                    sudo=True,
+                    check=False,
+                ).returncode
+                == 0
+            ):
+                ok("openclaw removed")
+            else:
+                warn("could not remove openclaw")
         else:
-            warn("could not remove openclaw")
+            warn("openclaw is not installed")
+
+        # Lanzadores de versiones anteriores basadas en AppImage.
+        remove_file(BIN_DIR / "openclaw")
+        remove_file(HOME / ".local" / "share" / "applications" / "openclaw.desktop")
+        remove_file(CONFIG_DIR / "openclaw-release.json")
+        for appimage in BIN_DIR.glob("OpenClaw*.AppImage"):
+            remove_file(appimage)
+    elif mode == "gateway":
+        dim("OpenClaw package and data were kept (gateway only).")
     else:
-        warn("openclaw is not installed")
-    # Limpieza de lanzadores que dejaron versiones anteriores basadas en AppImage.
-    remove_file(BIN_DIR / "openclaw")
-    remove_file(HOME / ".local" / "share" / "applications" / "openclaw.desktop")
-    remove_file(CONFIG_DIR / "openclaw-release.json")
-    for appimage in BIN_DIR.glob("OpenClaw*.AppImage"):
-        remove_file(appimage)
+        dim("OpenClaw package and gateway service were kept (data only).")
 
 
 def uninstall_nodejs24() -> None:
@@ -1352,6 +1383,11 @@ def uninstall_component(name: str) -> None:
         warn(f"Unknown component: {name}")
         return
     log(f"Uninstalling {name}")
+    if name == "openclaw":
+        uninstall_openclaw(OPENCLAW_UNINSTALL_MODE)
+        if OPENCLAW_UNINSTALL_MODE in ("all", "data"):
+            remove_component_config(name)
+        return
     action()
     remove_component_config(name)
 
@@ -1363,6 +1399,8 @@ def print_uninstall_plan(component: str) -> None:
         print(f"  - {name}: {UNINSTALL_DESCRIPTIONS.get(name, '')}")
         for path in COMPONENT_CONFIG_PATHS.get(name, ()):
             print(f"      config: {path}")
+        if name == "openclaw" and component != "all":
+            print("      interactive: choose all / gateway / package / data / cancel")
     print()
     print(
         "Base packages (git, curl, python3, uv, zenity, ...) are left untouched. "
@@ -1395,7 +1433,52 @@ def confirm_uninstall(component: str) -> bool:
     return confirm(f"Uninstall {component}?")
 
 
+def choose_openclaw_uninstall() -> str:
+    """Menú para elegir qué parte de OpenClaw dar de baja."""
+    if ASSUME_YES:
+        return "all"
+    if not sys.stdin.isatty():
+        warn(
+            "Non-interactive shell: use --yes for a full uninstall, or run with a "
+            "TTY to choose what to remove."
+        )
+        return "cancel"
+
+    options = (
+        ("all", "Desinstalar todo: gateway, paquete RPM y ~/.openclaw"),
+        ("gateway", "Solo dar de baja el gateway web (mantiene paquete y datos)"),
+        ("package", "Quitar el paquete y el gateway, conservar ~/.openclaw"),
+        ("data", "Borrar solo ~/.openclaw (config, MCP y memoria)"),
+    )
+    print()
+    print_bold("¿Qué querés hacer con OpenClaw?")
+    for number, (name, description) in enumerate(options, 1):
+        print(f"  {number}) {name:<8} {description}")
+    print('  Enter o "cancel" = no hacer nada.')
+    print('  También podés escribir: all, gateway, package, data.')
+
+    for _ in range(3):
+        try:
+            answer = input("Opción [cancel]: ").strip().lower()
+        except EOFError:
+            return "cancel"
+        if not answer or answer in ("cancel", "cancelar", "n", "no"):
+            return "cancel"
+        if answer.isdigit():
+            index = int(answer)
+            if 1 <= index <= len(options):
+                return options[index - 1][0]
+            warn("Número fuera de rango")
+            continue
+        if answer in dict(options):
+            return answer
+        warn("Opción no reconocida: " + answer)
+    return "cancel"
+
+
 def uninstall_all() -> None:
+    global OPENCLAW_UNINSTALL_MODE
+    OPENCLAW_UNINSTALL_MODE = "all"
     log("Stopping recomp-guide user services")
     uninstall_services(silent=True)
     for name in UNINSTALL_COMPONENTS:
@@ -2708,6 +2791,50 @@ def install_openclaw() -> None:
         warn("dnf finished but `openclaw` is not in PATH")
 
 
+def activate_openclaw_control_ui() -> None:
+    """Activa el gateway local y deja la Control UI escuchando en :18789."""
+    if not INSTALL_OPENCLAW:
+        return
+    if not have("openclaw"):
+        warn("openclaw is not installed; skipping its Control UI")
+        return
+
+    with progress("Control UI de OpenClaw", verb="Preparando", done="lista"):
+        configured = run(
+            ["openclaw", "config", "set", "gateway.mode", "local"],
+            check=False,
+            capture=True,
+        )
+        if configured.returncode != 0:
+            warn("Could not set gateway.mode=local in OpenClaw config")
+            return
+        installed = run(
+            ["openclaw", "gateway", "install"],
+            check=False,
+            capture=True,
+        )
+        started = run(
+            ["openclaw", "gateway", "start"],
+            check=False,
+            capture=True,
+        )
+        if installed.returncode != 0 or started.returncode != 0:
+            warn("Could not install/start the OpenClaw gateway service")
+            return
+        status = run(
+            ["openclaw", "gateway", "status"],
+            check=False,
+            capture=True,
+        )
+        output = ((status.stdout or "") + (status.stderr or "")).strip()
+        if "Runtime: running" in output and "Connectivity probe: ok" in output:
+            ok("OpenClaw Control UI: http://127.0.0.1:18789/")
+        else:
+            warn("OpenClaw gateway did not pass its readiness check")
+            for line in output.splitlines()[-6:]:
+                warn(f"  {line}")
+
+
 def install_workstation() -> None:
     global GHIDRA_DIR
 
@@ -3020,6 +3147,7 @@ def install_workstation() -> None:
 
         write_pi_mcp_config()
         write_openclaw_mcp_config()
+        activate_openclaw_control_ui()
 
         log("Writing launchers")
         write_service_launchers()
@@ -3335,8 +3463,8 @@ def dry_run_plan() -> None:
     print(
         " 16. "
         + (
-            "Install OpenClaw from the Fedora repositories (dnf install openclaw) "
-            "and register rea, romdev and github in its config."
+            "Install OpenClaw from the Fedora repositories (dnf install openclaw), "
+            "register rea, romdev and github, and start its Control UI gateway."
             if INSTALL_OPENCLAW
             else "Skip OpenClaw (--no-openclaw or deselected)."
         )
@@ -3419,6 +3547,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _main(os_release: dict[str, str]) -> int:
+    global OPENCLAW_UNINSTALL_MODE
     say_common(os_release)
     print(f"  Repo:      {REPO_URL}\n", flush=True)
 
@@ -3449,7 +3578,12 @@ def _main(os_release: dict[str, str]) -> int:
             print()
             dim("Dry run: nothing was changed.")
             return 0
-        if not confirm_uninstall(component):
+        if component == "openclaw":
+            OPENCLAW_UNINSTALL_MODE = choose_openclaw_uninstall()
+            if OPENCLAW_UNINSTALL_MODE == "cancel":
+                log("Cancelled.")
+                return 0
+        elif not confirm_uninstall(component):
             log("Cancelled.")
             return 0
         if component == "all":
@@ -3518,8 +3652,8 @@ def _main(os_release: dict[str, str]) -> int:
     if INSTALL_PI:
         print("  3b. Start Pi with `pi`; it already has rea, romdev and github as MCP servers.")
     if INSTALL_OPENCLAW:
-        print("  3c. OpenClaw has the same MCPs in ~/.openclaw/openclaw.json; restart its")
-        print("      gateway to load them (`openclaw mcp reload` or restart the gateway).")
+        print("  3c. OpenClaw Control UI: http://127.0.0.1:18789/ (`openclaw dashboard`).")
+        print("      It has the same MCPs in ~/.openclaw/openclaw.json.")
     print()
     print("  4. Smoke test:")
     print('       "Use rea to open /usr/bin/ls and show me the binary_overview."')
