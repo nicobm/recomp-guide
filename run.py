@@ -9,6 +9,7 @@ License: MIT
 
 Usage:
     ./run.py                  # install / repair everything (quiet by default)
+    ./run.py --update         # update every managed package/app without the menu
     ./run.py --verbose        # show the full installation output
     ./run.py --dry-run        # show what would be done
     ./run.py --yes            # do not ask for confirmation
@@ -38,7 +39,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-SCRIPT_VERSION = "3.7.0"
+SCRIPT_VERSION = "3.7.1"
 REPO_URL = "https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL = "https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.py"
 OPENCODE_REPO = "anomalyco/opencode"
@@ -96,6 +97,7 @@ ASSUME_YES = False
 CONFIRM_INSTALL = False
 DRY_RUN = False
 VERBOSE = False
+UPDATE_MODE = False
 PROGRESS_ACTIVE = False
 _PROGRESS_ERRORS: list[str] = []
 INSTALL_SERVICES = True
@@ -1946,8 +1948,13 @@ def setup_github_mcp() -> None:
     if not INSTALL_GITHUB:
         return
 
+    launcher = BIN_DIR / "recomp-start-github"
+    binary = BIN_DIR / "github-mcp-server"
+
     # Esta decisión es del usuario: no activamos el MCP "porque sí".
-    if ASSUME_YES:
+    if UPDATE_MODE:
+        GITHUB_ACTION = "update" if binary.is_file() else "install"
+    elif ASSUME_YES:
         GITHUB_ACTION = "install"
     elif sys.stdin.isatty():
         GITHUB_ACTION = choose_github_action()
@@ -1955,8 +1962,6 @@ def setup_github_mcp() -> None:
         warn("Non-interactive shell without --yes: GitHub MCP left as-is.")
         GITHUB_ACTION = "skip"
 
-    launcher = BIN_DIR / "recomp-start-github"
-    binary = BIN_DIR / "github-mcp-server"
     if GITHUB_ACTION == "skip":
         return
     if GITHUB_ACTION == "uninstall":
@@ -3082,6 +3087,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--dry-run", action="store_true", help="print the plan and exit"
     )
     parser.add_argument(
+        "--update",
+        "-update",
+        action="store_true",
+        help="update all managed components without the interactive app menu",
+    )
+    parser.add_argument(
         "-v",
         "-verbose",
         "--verbose",
@@ -3230,6 +3241,8 @@ def say_common(os_release: dict[str, str]) -> None:
     print()
     print_bold(f"recomp-guide v{SCRIPT_VERSION}")
     print(f"  Edition:   {C_GREEN}workstation{C_RESET}")
+    if UPDATE_MODE:
+        print(f"  Mode:      {C_GREEN}update{C_RESET}")
     print(
         f"  Fedora:    {os_release.get('VERSION_ID', 'unknown')} "
         f"({os_release.get('PRETTY_NAME', 'Fedora')})"
@@ -3332,7 +3345,7 @@ def dry_run_plan() -> None:
 
 def main(argv: list[str] | None = None) -> int:
     global ASSUME_YES, CONFIRM_INSTALL, DRY_RUN, INSTALL_SERVICES
-    global UNINSTALL_ALL, UNINSTALL_COMPONENT, UNINSTALL_SERVICES, VERBOSE
+    global UNINSTALL_ALL, UNINSTALL_COMPONENT, UNINSTALL_SERVICES, VERBOSE, UPDATE_MODE
     global _TEE
     global TOKEN_RESET, INSTALL_GITHUB, WITH_CLI, ARCH, LOG_FILE
     global INSTALL_OPENCODE, INSTALL_PI, INSTALL_OPENCLAW
@@ -3346,6 +3359,7 @@ def main(argv: list[str] | None = None) -> int:
     CONFIRM_INSTALL = args.confirm
     DRY_RUN = args.dry_run
     VERBOSE = args.verbose
+    UPDATE_MODE = args.update
     INSTALL_SERVICES = not args.no_services
     UNINSTALL_ALL = args.uninstall_all
     UNINSTALL_COMPONENT = args.uninstall or ""
@@ -3462,7 +3476,10 @@ def _main(os_release: dict[str, str]) -> int:
         reset_github_token()
         return 0
 
-    choose_apps()
+    if UPDATE_MODE:
+        dim("Update mode: keeping all selected agents (use --no-* to exclude).")
+    else:
+        choose_apps()
 
     if DRY_RUN:
         dry_run_plan()

@@ -207,6 +207,7 @@ actualizar. Con `--yes` no pregunta nada y con `--no-github` ni siquiera toca el
 | Opción | Qué hace |
 | --- | --- |
 | `--dry-run` | Muestra el plan y no cambia nada. |
+| `--update`, `-update` | Fuerza el modo actualización: omite el menú de agentes (instala los tres salvo `--no-*`) y actualiza el GitHub MCP sin preguntar. Es equivalente a correr `run.py`, que ya actualiza todo lo que administra. |
 | `--verbose`, `-verbose`, `-v` | Muestra toda la salida de la instalación en la terminal. Por defecto solo se ven las líneas de progreso; el detalle siempre queda en el log. |
 | `--confirm` | Pide confirmación antes de instalar. En interactivo ya aparece el menú; por defecto no pide esta confirmación adicional. |
 | `--yes` | No pregunta nada: omite el menú (instala los tres salvo `--no-*`), para GitHub MCP equivale a `install` y aplica las actualizaciones sin preguntar, incluido el cierre de OpenCode o Pi. |
@@ -262,6 +263,9 @@ encuentra versiones nuevas de lo que administra, las instala: paquetes base, JDK
 Ghidra, Desktop Plus, OpenClaw, OpenCode, Pi, mcp-proxy, REA, romdevtools y el GitHub MCP (si
 está instalado y elegís `install`/`update`, o usás `--yes`). OpenCode y Pi se actualizan solos;
 únicamente preguntan si están corriendo, para cerrarlos antes de reemplazar los archivos.
+`--update`/`-update` es un atajo para este mismo flujo: saltea el menú y trata al GitHub MCP
+como `update`. **No** es un `dnf upgrade` global del sistema: solo actualiza lo que `run.py`
+administra.
 
 Cuando el instalador necesita `sudo`, pide la contraseña con un **diálogo gráfico de GNOME**
 (`zenity`; si todavía no está, usa `pinentry-gnome3`, que suele venir instalado). La
