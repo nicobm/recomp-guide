@@ -23,6 +23,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import codecs
 import contextlib
 import getpass
 import hashlib
@@ -38,6 +39,32 @@ import threading
 import time
 import urllib.request
 from pathlib import Path
+
+
+def _preload_stdlib() -> None:
+    """Carga ahora los módulos del stdlib que Python importa de forma perezosa.
+
+    El paso "paquetes base" puede actualizar python3-libs mientras este proceso
+    sigue en memoria (en Fedora 45 LXQt pasa de 3.15.0 a 3.15.2).  A partir de
+    ahí, el primer import perezoso contra el árbol reemplazado falla: el códec
+    ``idna`` que usan ``http.client`` y ``ssl`` para la cabecera Host devuelve
+    "unknown encoding: idna", y con eso se caen todas las descargas y las
+    pruebas de los MCP locales.  Importarlos antes de tocar dnf deja al proceso
+    inmune a ese reemplazo.
+    """
+    for name in ("idna", "utf-8"):
+        try:
+            codecs.lookup(name)
+        except LookupError:
+            pass
+    for module in ("gzip", "bz2", "lzma"):
+        try:
+            __import__(module)
+        except ImportError:
+            pass
+
+
+_preload_stdlib()
 
 SCRIPT_VERSION = "3.7.3"
 REPO_URL = "https://github.com/nicobm/recomp-guide"
@@ -639,16 +666,32 @@ def fetch_json(url: str, *, timeout: int = 30) -> object:
             "Accept": "application/vnd.github+json",
         },
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return json.load(response)
+    last_error: Exception | None = None
+    for attempt in range(2):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return json.load(response)
+        except Exception as exc:  # noqa: BLE001 - reintentar un fallo pasajero
+            last_error = exc
+            if attempt == 0:
+                time.sleep(1)
+    raise RuntimeError(f"Could not fetch {url}: {last_error}")
 
 
 def fetch_text(url: str, *, timeout: int = 30) -> str:
     request = urllib.request.Request(
         url, headers={"User-Agent": f"recomp-guide/{SCRIPT_VERSION}"}
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return response.read().decode("utf-8", "replace")
+    last_error: Exception | None = None
+    for attempt in range(2):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return response.read().decode("utf-8", "replace")
+        except Exception as exc:  # noqa: BLE001 - reintentar un fallo pasajero
+            last_error = exc
+            if attempt == 0:
+                time.sleep(1)
+    raise RuntimeError(f"Could not fetch {url}: {last_error}")
 
 
 def is_sha256(value: str) -> bool:
@@ -2821,18 +2864,27 @@ def activate_openclaw_control_ui() -> None:
         if installed.returncode != 0 or started.returncode != 0:
             warn("Could not install/start the OpenClaw gateway service")
             return
-        status = run(
-            ["openclaw", "gateway", "status"],
-            check=False,
-            capture=True,
-        )
-        output = ((status.stdout or "") + (status.stderr or "")).strip()
-        if "Runtime: running" in output and "Connectivity probe: ok" in output:
-            ok("OpenClaw Control UI: http://127.0.0.1:18789/")
-        else:
-            warn("OpenClaw gateway did not pass its readiness check")
-            for line in output.splitlines()[-6:]:
-                warn(f"  {line}")
+        # El gateway tarda en abrir :18789 después de `start` (más de 10 s en
+        # una instalación nueva). Consultamos el estado hasta 45 s antes de
+        # darlo por fallido: un arranque lento no es un error.
+        output = ""
+        deadline = time.monotonic() + 45
+        while True:
+            status = run(
+                ["openclaw", "gateway", "status"],
+                check=False,
+                capture=True,
+            )
+            output = ((status.stdout or "") + (status.stderr or "")).strip()
+            if "Runtime: running" in output and "Connectivity probe: ok" in output:
+                ok("OpenClaw Control UI: http://127.0.0.1:18789/")
+                return
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(2)
+        warn("OpenClaw gateway did not pass its readiness check")
+        for line in output.splitlines()[-6:]:
+            warn(f"  {line}")
 
 
 def install_workstation() -> None:
