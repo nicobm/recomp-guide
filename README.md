@@ -333,7 +333,7 @@ actualizar. Con `--yes` no pregunta nada y con `--no-github` ni siquiera toca el
 | Comando | Qué hace |
 | --- | --- |
 | `python3 run.py` o `python3 run.py install` | Instala lo que falta. Si un componente ya está instalado y su versión coincide, lo saltea: una segunda corrida es rápida. |
-| `python3 run.py update` | Actualiza los componentes administrados a la última versión. Pi y OpenClaw solo se actualizan si ya están instalados, salvo `--with-pi`/`--with-openclaw`. |
+| `python3 run.py update` | Actualiza solo los componentes que tienen una versión nueva; no reinstala los que ya están al día. Pi y OpenClaw solo se actualizan si ya están instalados, salvo `--with-pi`/`--with-openclaw`. |
 | `python3 run.py reinstall` | Reinstala/sobrescribe los componentes instalados aunque ya estén al día. Pi y OpenClaw solo si ya existen o se piden con `--with-*`. Sirve para reparar. |
 | `python3 run.py uninstall [componente]` | Desinstala todo lo que instaló `run.py` (pide confirmación). Si indicás un componente, desinstala solo ese. |
 
@@ -456,8 +456,9 @@ Browse, rust-anything y el GitHub MCP. Pi y OpenClaw solo se tocan si ya están 
 corrés `update`/`reinstall` (o si pasás `--with-pi`/`--with-openclaw`). Una segunda corrida
 tarda segundos, no minutos.
 
-- `run.py update` (o `--update`) fuerza el camino de actualización: refresca metadatos de
-  `dnf`, actualiza paquetes y herramientas, y trata al GitHub MCP como `update`.
+- `run.py update` (o `--update`) refresca metadatos de `dnf` y actualiza solo lo que está
+  atrasado. No reinstala componentes que ya están en la última versión, incluido el GitHub
+  MCP, `mcp-proxy`, REA y romdev.
 - `run.py reinstall` (o `--reinstall`) reinstala/sobrescribe todo lo administrado aunque ya
   esté al día; sirve para reparar.
 - Ninguno de los dos es un `dnf upgrade` global del sistema: solo tocan lo que `run.py`

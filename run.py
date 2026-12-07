@@ -75,7 +75,7 @@ def _preload_stdlib() -> None:
 
 _preload_stdlib()
 
-SCRIPT_VERSION = "3.10.1"
+SCRIPT_VERSION = "3.10.2"
 REPO_URL = "https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL = "https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.py"
 OPENCODE_REPO = "anomalyco/opencode"
@@ -329,12 +329,15 @@ def version_label(value: str) -> str:
 def progress(
     label: str,
     *,
-    verb: str = "Instalando",
+    verb: str | None = None,
     done: str = "instalado",
     version: str | Callable[[], str] | None = None,
 ) -> object:
     """Línea única con spinner en modo silencioso; detalle solo con --verbose."""
     global PROGRESS_ACTIVE, _PROGRESS_ERRORS, PROGRESS_DEPTH
+
+    if verb is None:
+        verb = "Actualizando" if UPDATE_MODE else "Instalando"
 
     def finished_label() -> str:
         raw = ""
@@ -961,7 +964,7 @@ def merge_opencode_config(config_path: Path) -> None:
         )
 
     atomic_write_json(config_path, data)
-    print(f"updated {config_path}", flush=True)
+    dim(f"updated {config_path}")
 
 
 # ---------------------------------------------------------------------------
@@ -2334,8 +2337,6 @@ def setup_github_mcp() -> None:
         ok("GitHub MCP uninstalled from all agents; token left in GNOME Keyring")
         return
 
-    update = GITHUB_ACTION == "update"
-
     log("Installing the GitHub MCP server")
     BIN_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -2346,7 +2347,7 @@ def setup_github_mcp() -> None:
 
     tag = ""
     download_needed = True
-    if binary.is_file() and os.access(binary, os.X_OK) and not update:
+    if binary.is_file() and os.access(binary, os.X_OK):
         installed_version = installed_github_mcp_version(binary)
         try:
             release = fetch_json(
@@ -2359,8 +2360,16 @@ def setup_github_mcp() -> None:
             )
         except Exception:  # noqa: BLE001
             tag = ""
-        if tag and installed_version and version_at_least(installed_version, tag):
-            ok(f"github-mcp-server {installed_version} is up to date")
+        if (
+            tag
+            and installed_version
+            and version_at_least(installed_version, tag)
+            and not REINSTALL
+        ):
+            ok(
+                f"github-mcp-server {installed_version} is up to date "
+                f"(latest: {tag})"
+            )
             download_needed = False
         elif tag:
             dim(
@@ -2370,8 +2379,6 @@ def setup_github_mcp() -> None:
         else:
             ok("github-mcp-server already installed (could not check for updates)")
             download_needed = False
-    elif update and binary.is_file():
-        dim(f"Updating github-mcp-server at {binary}")
 
     if download_needed and not tag:
         try:
@@ -2534,9 +2541,15 @@ def install_mcp_proxy() -> None:
     tools = run(["uv", "tool", "list"], check=False, capture=True).stdout or ""
     installed = any(line.startswith("mcp-proxy") for line in tools.splitlines())
 
-    if installed and mcp_proxy_works() and not (UPDATE_MODE or REINSTALL):
-        ok("mcp-proxy ready; skipping upgrade")
-        return
+    if installed and mcp_proxy_works() and not REINSTALL:
+        if not UPDATE_MODE:
+            ok("mcp-proxy ready; skipping upgrade")
+            return
+        current = installed_mcp_proxy_version()
+        latest = pypi_latest_version("mcp-proxy")
+        if current and latest and version_at_least(current, latest):
+            ok(f"mcp-proxy {current} is up to date (latest: {latest})")
+            return
 
     if installed:
         if run(["uv", "tool", "upgrade", "mcp-proxy"], check=False).returncode != 0:
@@ -3213,6 +3226,8 @@ def remove_conflicting_browsers() -> None:
 def install_ungoogled_chromium() -> bool:
     if pkg_installed("ungoogled-chromium"):
         ok("ungoogled-chromium is already installed")
+        if UPDATE_MODE or REINSTALL:
+            dnf_upgrade(["ungoogled-chromium"])
         return True
     log(f"Enabling COPR {UNGOOGLED_CHROMIUM_COPR}")
     enabled = run(
@@ -3801,7 +3816,10 @@ def check_outdated_components() -> None:
 
     if not outdated:
         return
-    warn("Some components are outdated; run ./run.py --update:")
+    if UPDATE_MODE or REINSTALL:
+        warn("Some components are still outdated after the update:")
+    else:
+        warn("Some components are outdated; run ./run.py --update:")
     for label, current, latest in outdated:
         warn(f"  {label}: {current} -> {latest}")
 
@@ -4585,15 +4603,40 @@ def install_workstation() -> None:
     with progress("mcp-proxy", version=installed_mcp_proxy_version):
         install_mcp_proxy()
 
+    if INSTALL_RUST_ANYTHING:
+        with progress(
+            "rust-anything",
+            version=installed_rust_anything_version,
+        ):
+            install_rust_anything()
+    else:
+        dim("rust-anything skipped (--no-rust-anything or deselected).")
+
     rea_bin = NPM_GLOBAL / "bin" / "rea"
     rea_package = NPM_GLOBAL / "lib" / "node_modules" / "rea-agents"
     with progress("REA", version=installed_rea_version):
+        rea_current = installed_rea_version()
+        rea_latest = (
+            npm_latest_version("rea-agents")
+            if UPDATE_MODE or REINSTALL
+            else ""
+        )
+        rea_present = rea_bin.is_file() and rea_package.is_dir()
+        rea_up_to_date = (
+            rea_present
+            and rea_current
+            and rea_latest
+            and version_at_least(rea_current, rea_latest)
+        )
         if (
-            rea_bin.is_file()
-            and rea_package.is_dir()
-            and not (UPDATE_MODE or REINSTALL)
+            rea_present
+            and not REINSTALL
+            and (not UPDATE_MODE or rea_up_to_date or not rea_latest)
         ):
-            ok("REA already installed; skipping npm")
+            if UPDATE_MODE and rea_latest and rea_current:
+                ok(f"REA {rea_current} is up to date (latest: {rea_latest})")
+            else:
+                ok("REA already installed; skipping npm")
         else:
             log("Installing REA")
             run(["npm", "config", "set", "prefix", str(NPM_GLOBAL)], check=False)
@@ -4628,6 +4671,31 @@ def install_workstation() -> None:
     with progress("romdev", version=installed_romdev_version):
         log("Installing romdevtools")
         romdev_package = NPM_GLOBAL / "lib" / "node_modules" / "romdevtools"
+        romdev_installed = installed_romdev_version()
+        romdev_latest = (
+            npm_latest_version("romdevtools")
+            if UPDATE_MODE or REINSTALL
+            else ""
+        )
+        romdev_current = (
+            romdev_package.is_dir()
+            and romdev_installed
+            and romdev_latest
+            and version_at_least(romdev_installed, romdev_latest)
+        )
+        skip_npm = (
+            romdev_package.is_dir()
+            and not REINSTALL
+            and (not UPDATE_MODE or romdev_current or not romdev_latest)
+        )
+        if skip_npm:
+            if UPDATE_MODE and romdev_latest and romdev_installed:
+                ok(
+                    f"romdevtools {romdev_installed} is up to date "
+                    f"(latest: {romdev_latest})"
+                )
+            else:
+                ok("romdevtools already installed; skipping npm")
         node24 = ""
         if have("npm-24"):
             node24 = "/usr/bin/node-24"
@@ -4658,9 +4726,7 @@ def install_workstation() -> None:
                     ["npm-24", "config", "set", "prefix", str(NPM_GLOBAL)],
                     check=False,
                 )
-                if romdev_package.is_dir() and not (UPDATE_MODE or REINSTALL):
-                    ok("romdevtools already installed; skipping npm")
-                elif (
+                if not skip_npm and (
                     run(
                         ["npm-24", "install", "--global", "romdevtools"],
                         check=False,
@@ -4673,9 +4739,7 @@ def install_workstation() -> None:
         elif have("node") and node_major("node") >= 24:
             npm_allow_scripts("npm")
             run(["npm", "config", "set", "prefix", str(NPM_GLOBAL)], check=False)
-            if romdev_package.is_dir() and not (UPDATE_MODE or REINSTALL):
-                ok("romdevtools already installed; skipping npm")
-            elif (
+            if not skip_npm and (
                 run(
                     ["npm", "install", "--global", "romdevtools"], check=False
                 ).returncode
@@ -4702,15 +4766,6 @@ def install_workstation() -> None:
             warn("romdev-server launcher not created: romdevtools is missing")
 
     setup_github_mcp()
-
-    if INSTALL_RUST_ANYTHING:
-        with progress(
-            "rust-anything",
-            version=installed_rust_anything_version,
-        ):
-            install_rust_anything()
-    else:
-        dim("rust-anything skipped (--no-rust-anything or deselected).")
 
     with progress("configuración y verificación", verb="Preparando", done="lista"):
         if INSTALL_OPENCODE:
