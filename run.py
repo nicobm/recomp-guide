@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
 """recomp-guide installer (Fedora Workstation only).
 
-Installs OpenCode Desktop + Ghidra/REA + romdev + GitHub MCP + Desktop Plus +
-OpenClaw natively.
+Installs OpenCode Desktop + Ghidra/REA + romdev + GitHub MCP + OpenCode Browse +
+Desktop Plus. Pi and OpenClaw are optional and stay off by default.
 
 Repository: https://github.com/nicobm/recomp-guide
 License: MIT
 
 Usage:
     ./run.py                  # install / repair (skip current components)
-    ./run.py update           # update every managed component
-    ./run.py reinstall        # reinstall every managed component
+    ./run.py update           # update every installed managed component
+    ./run.py reinstall        # reinstall every installed managed component
     ./run.py uninstall        # uninstall everything this script installed
     ./run.py --dry-run        # show what would be done
     ./run.py --yes            # do not ask for confirmation
     ./run.py --verbose        # show the full installation output
     ./run.py --no-services    # do not install the systemd user services
     ./run.py --with-cli       # also install the OpenCode terminal CLI
-    ./run.py --no-openclaw    # do not install OpenClaw from Fedora
+    ./run.py --with-pi        # also install the Pi coding agent (optional)
+    ./run.py --with-openclaw  # also install OpenClaw from Fedora (optional)
+    ./run.py --no-pi          # do not preselect Pi (off by default)
+    ./run.py --no-openclaw    # do not preselect OpenClaw (off by default)
     ./run.py --no-rust-anything  # do not install the rust-anything CLI/skill
     ./run.py --uninstall-all  # remove everything this script installed
     ./run.py --uninstall opencode   # remove one component
@@ -26,6 +29,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import base64
 import codecs
 import contextlib
 import getpass
@@ -41,6 +45,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+import zipfile
 from pathlib import Path
 
 
@@ -69,7 +74,7 @@ def _preload_stdlib() -> None:
 
 _preload_stdlib()
 
-SCRIPT_VERSION = "3.7.4"
+SCRIPT_VERSION = "3.8.0"
 REPO_URL = "https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL = "https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.py"
 OPENCODE_REPO = "anomalyco/opencode"
@@ -94,6 +99,13 @@ GITHUB_MCP_TOOLSETS = "repos,issues,pull_requests"
 NPM_ALLOW_SCRIPTS = "romdevtools,@kmamal/sdl,native-gles,@scarf/scarf,native-dawn"
 MCP_REA_URL = "http://127.0.0.1:8082/mcp"
 MCP_ROMDEV_URL = "http://127.0.0.1:7331/mcp"
+BROWSE_INSTALL_URL = "https://opencode.ai/browse/install"
+BROWSE_EXTENSION_URL = "https://anoma.ly/release/browse/extension/dev/chromium"
+BROWSE_EXTENSION_ID = "afeafocngkodbmaipcngoamamfmekgfo"
+BROWSE_EXTENSION_NAME = "OpenCode-Browse"
+BROWSE_EXTENSION_STAGING = ".browse-extension.new"
+UNGOOGLED_CHROMIUM_COPR = "wojnilowicz/ungoogled-chromium"
+UNGOOGLED_CHROMIUM_DESKTOP = "ungoogled-chromium.desktop"
 
 # El token del GitHub MCP vive en GNOME Keyring (Secret Service), nunca en un
 # archivo.  El lanzador lo consulta al arrancar el servidor.
@@ -117,6 +129,8 @@ UNINSTALL_COMPONENTS = (
     "rea",
     "romdev",
     "rust-anything",
+    "browse",
+    "ungoogled-chromium",
     "mcp-proxy",
     "github-mcp",
     "opencode",
@@ -147,8 +161,8 @@ UNINSTALL_SERVICES = False
 TOKEN_RESET = False
 INSTALL_GITHUB = True
 INSTALL_OPENCODE = True
-INSTALL_PI = True
-INSTALL_OPENCLAW = True
+INSTALL_PI = False
+INSTALL_OPENCLAW = False
 INSTALL_RUST_ANYTHING = True
 # install | update | uninstall | skip
 GITHUB_ACTION = "skip"
@@ -891,6 +905,19 @@ def merge_opencode_config(config_path: Path) -> None:
         servers.pop("github", None)
     # "skip" deja la configuración exactamente como estaba.
 
+    browse_bin = browse_binary()
+    if browse_bin.is_file():
+        servers.setdefault(
+            "browse",
+            {
+                "type": "local",
+                "command": [str(browse_bin), "mcp"],
+                "cwd": str(HOME),
+                "pool": True,
+                "environment": {"OPENCODE_BROWSER_RUNTIME": "auto-update"},
+            },
+        )
+
     atomic_write_json(config_path, data)
     print(f"updated {config_path}", flush=True)
 
@@ -1032,6 +1059,8 @@ UNINSTALL_DESCRIPTIONS = {
     "rea": "remove rea-agents and its skill files, recomp-start-mcp, recomp-mcp.service and the REA entry",
     "romdev": "remove romdevtools, romdev-server, recomp-start-romdev, recomp-romdev.service and the romdev entry",
     "rust-anything": "remove the rust-anything CLI, its MCP entry and its agent skill",
+    "browse": "remove the browse CLI, relay, MCP entry and its config (the browser and unpacked extension are kept)",
+    "ungoogled-chromium": "remove ungoogled-chromium and its COPR repository (the browser profile is kept)",
     "mcp-proxy": "remove mcp-proxy and its launcher symlinks",
     "ghidra": "remove ghidra and the davidgf/ghidra COPR repository",
     "desktop-plus": "remove desktop-plus and its RPM repository",
@@ -1080,6 +1109,12 @@ COMPONENT_CONFIG_PATHS = {
     "rust-anything": (
         HOME / ".config" / "opencode" / "skills" / "rust-anything",
         RUST_ANYTHING_DIR,
+    ),
+    "browse": (
+        HOME / ".config" / "browse",
+        HOME / ".local" / "share" / "browse",
+        HOME / ".local" / "state" / "browse",
+        HOME / ".cache" / "browse",
     ),
 }
 
@@ -1340,6 +1375,44 @@ def uninstall_rust_anything() -> None:
     remove_opencode_servers(("rust-anything",))
 
 
+def uninstall_browse() -> None:
+    binary = BIN_DIR / "browse"
+    if binary.is_file() and os.access(binary, os.X_OK):
+        result = run(
+            [str(binary), "uninstall"],
+            check=False,
+            input_text="y\n",
+        )
+        if result.returncode != 0:
+            warn("browse uninstall reported a problem; removing its files anyway")
+    kill_component_processes(("browse serve", "browse mcp"))
+    remove_file(BIN_DIR / "browse")
+    remove_opencode_servers(("browse",))
+    warn("browse: ungoogled-chromium and the unpacked extension were kept")
+
+
+def uninstall_ungoogled_chromium() -> None:
+    if pkg_installed("ungoogled-chromium"):
+        if (
+            run(
+                ["dnf", "remove", "-y", "ungoogled-chromium"],
+                sudo=True,
+                check=False,
+            ).returncode
+            == 0
+        ):
+            ok("ungoogled-chromium removed")
+        else:
+            warn("could not remove ungoogled-chromium")
+    else:
+        warn("ungoogled-chromium is not installed")
+    run(
+        ["dnf", "copr", "remove", "-y", UNGOOGLED_CHROMIUM_COPR],
+        sudo=True,
+        check=False,
+    )
+
+
 def uninstall_mcp_proxy() -> None:
     kill_component_processes(("mcp-proxy",))
     rea_dir = NPM_GLOBAL / "lib" / "node_modules" / "rea-agents"
@@ -1480,6 +1553,8 @@ def uninstall_component(name: str) -> None:
         "rea": uninstall_rea,
         "romdev": uninstall_romdev,
         "rust-anything": uninstall_rust_anything,
+        "browse": uninstall_browse,
+        "ungoogled-chromium": uninstall_ungoogled_chromium,
         "mcp-proxy": uninstall_mcp_proxy,
         "ghidra": uninstall_ghidra,
         "desktop-plus": uninstall_desktop_plus,
@@ -1716,6 +1791,32 @@ def active(unit):
     return (result.stdout or result.stderr).strip() or "missing"
 
 
+def browse_connection():
+    exe = HOME / ".local/bin/browse"
+    if not os.access(exe, os.X_OK):
+        return "missing"
+    try:
+        result = subprocess.run(
+            [str(exe), "status", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        data = json.loads(result.stdout or "{}")
+    except Exception:
+        return "unknown"
+    extension = data.get("extension") or {}
+    if extension.get("connected"):
+        for browser in extension.get("browsers") or []:
+            if browser.get("default"):
+                return "connected (%s)" % (
+                    browser.get("id") or browser.get("name") or "?"
+                )
+        return "connected"
+    return "not connected"
+
+
 def listeners():
     try:
         result = subprocess.run(
@@ -1787,6 +1888,10 @@ def main():
     if opencode != "missing":
         print("  opencode CLI: %s" % opencode)
     print("  pi:           %s" % version(str(HOME / ".local/bin/pi"), "--version"))
+    print("  browse:       %s" % version(str(HOME / ".local/bin/browse"), "version"))
+    print("  browse link:  %s" % browse_connection())
+    print("  browser:      %s" % ("ready" if shutil.which("ungoogled-chromium") else "missing"))
+    print("  web default:  %s" % version("xdg-settings", "get", "default-web-browser"))
     print("  rea:          %s" % version(str(HOME / ".npm-global/bin/rea"), "--version"))
     print("  mcp-proxy:    %s" % version(str(HOME / ".local/bin/mcp-proxy"), "--version"))
     rust_anything_version = version(str(HOME / ".local/bin/rust-anything"), "--version")
@@ -2709,6 +2814,443 @@ def install_desktop_plus() -> None:
     ok("Desktop Plus installed")
 
 
+# ---------------------------------------------------------------------------
+# OpenCode Browse (real browser extension)
+# ---------------------------------------------------------------------------
+
+
+def browse_binary() -> Path:
+    candidate = BIN_DIR / "browse"
+    if candidate.is_file():
+        return candidate
+    found = shutil.which("browse")
+    return Path(found) if found else candidate
+
+
+def browse_works(binary: Path) -> bool:
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        return False
+    return (
+        run([str(binary), "version"], check=False, capture=True).returncode == 0
+    )
+
+
+def documents_directory() -> Path:
+    """Devuelve la carpeta de Documentos del usuario (XDG)."""
+    if have("xdg-user-dir"):
+        result = run(["xdg-user-dir", "DOCUMENTS"], check=False, capture=True)
+        value = (result.stdout or "").strip()
+        if result.returncode == 0 and value:
+            path = Path(value)
+            if path.is_absolute() and path != HOME:
+                return path
+    for name in ("Documentos", "Documents"):
+        path = HOME / name
+        if path.is_dir():
+            return path
+    return HOME / "Documents"
+
+
+def browse_extension_dirname(manifest: dict[str, object]) -> str:
+    """Nombre de carpeta: nombre de la extensión + versión, sin espacios raros."""
+    name = str(manifest.get("name") or BROWSE_EXTENSION_NAME).strip()
+    version = str(manifest.get("version") or "dev").strip()
+    slug = "-".join(name.split()) or BROWSE_EXTENSION_NAME
+    safe_slug = "".join(
+        char if char.isalnum() or char in "._-" else "-"
+        for char in slug
+    ).strip(".-_")
+    safe_version = "".join(
+        char if char.isalnum() or char in "._-" else "-"
+        for char in version
+    ).strip(".-_")
+    return f"{safe_slug or BROWSE_EXTENSION_NAME}-{safe_version or 'dev'}"
+
+
+def read_browse_manifest(directory: Path) -> dict[str, object] | None:
+    if not directory.is_dir():
+        return None
+    try:
+        data = json.loads(
+            (directory / "manifest.json").read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def browse_extension_id(manifest: dict[str, object]) -> str:
+    """Calcula el ID de Chrome a partir de la clave pública del manifest."""
+    key = manifest.get("key")
+    if not isinstance(key, str) or not key:
+        return ""
+    try:
+        digest = hashlib.sha256(base64.b64decode(key)).hexdigest()[:32]
+    except (TypeError, ValueError):
+        return ""
+    return "".join(chr(ord("a") + int(digit, 16)) for digit in digest)
+
+
+def find_browse_extension() -> Path | None:
+    """Busca la extensión ya extraída en Documentos, eligiendo la versión mayor."""
+    documents = documents_directory()
+    if not documents.is_dir():
+        return None
+    try:
+        entries = list(documents.iterdir())
+    except OSError:
+        return None
+    candidates: list[tuple[tuple[int, ...], Path]] = []
+    for candidate in entries:
+        if not candidate.is_dir():
+            continue
+        manifest = read_browse_manifest(candidate)
+        if manifest and browse_extension_id(manifest) == BROWSE_EXTENSION_ID:
+            version = version_parts(str(manifest.get("version") or "")) or ()
+            candidates.append((version, candidate))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return candidates[0][1]
+
+
+def ensure_browse_extension() -> Path | None:
+    """Descarga el ZIP dev y lo extrae en Documentos como Nombre-Versión."""
+    existing = find_browse_extension()
+    if existing and not (UPDATE_MODE or REINSTALL):
+        ok(f"browse extension already unpacked: {existing}")
+        return existing
+
+    documents = documents_directory()
+    staging = documents / BROWSE_EXTENSION_STAGING
+    zip_path = CACHE_DIR / "browse-extension-dev.zip"
+
+    log("Downloading the OpenCode Browse extension (dev build)")
+    try:
+        download(BROWSE_EXTENSION_URL, zip_path, timeout=120)
+        documents.mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(staging, ignore_errors=True)
+        staging.mkdir(parents=True)
+        with zipfile.ZipFile(zip_path) as archive:
+            archive.extractall(staging)
+
+        manifest_path = staging / "manifest.json"
+        if not manifest_path.is_file():
+            nested = list(staging.glob("*/manifest.json"))
+            if len(nested) == 1:
+                manifest_path = nested[0]
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            manifest = None
+        if (
+            not isinstance(manifest, dict)
+            or browse_extension_id(manifest) != BROWSE_EXTENSION_ID
+        ):
+            warn(
+                "The downloaded browse extension does not have the fixed "
+                f"Chrome ID {BROWSE_EXTENSION_ID}; the relay will reject it"
+            )
+            shutil.rmtree(staging, ignore_errors=True)
+            return existing
+
+        target = documents / browse_extension_dirname(manifest)
+        extension_root = manifest_path.parent
+        shutil.rmtree(target, ignore_errors=True)
+        if extension_root == staging:
+            staging.rename(target)
+        else:
+            extension_root.rename(target)
+            shutil.rmtree(staging, ignore_errors=True)
+        ok(f"browse extension unpacked at {target}")
+        return target
+    except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as exc:
+        shutil.rmtree(staging, ignore_errors=True)
+        warn(f"Could not prepare the browse extension: {exc}")
+        return existing
+
+
+def remove_conflicting_browsers() -> None:
+    """Quita Firefox/Falkon para que ungoogled-chromium sea el navegador real."""
+    packages = [
+        package for package in ("falkon", "firefox") if pkg_installed(package)
+    ]
+    if not packages:
+        dim("Firefox and Falkon are not installed")
+        return
+    log("Removing Firefox/Falkon so ungoogled-chromium is the only browser")
+    result = run(["dnf", "remove", "-y", *packages], sudo=True, check=False)
+    if result.returncode == 0:
+        ok("removed: " + ", ".join(packages))
+    else:
+        warn("Could not remove: " + ", ".join(packages))
+
+
+def install_ungoogled_chromium() -> bool:
+    if pkg_installed("ungoogled-chromium"):
+        ok("ungoogled-chromium is already installed")
+        return True
+    log(f"Enabling COPR {UNGOOGLED_CHROMIUM_COPR}")
+    enabled = run(
+        ["dnf", "copr", "enable", "-y", UNGOOGLED_CHROMIUM_COPR],
+        sudo=True,
+        check=False,
+    )
+    if enabled.returncode != 0:
+        warn(
+            f"Could not enable the COPR {UNGOOGLED_CHROMIUM_COPR}; "
+            "install ungoogled-chromium manually"
+        )
+        return False
+    log("Installing ungoogled-chromium from the COPR")
+    result = run(
+        ["dnf", "install", "-y", "ungoogled-chromium"],
+        sudo=True,
+        check=False,
+    )
+    if result.returncode == 0 and pkg_installed("ungoogled-chromium"):
+        ok("ungoogled-chromium installed")
+        return True
+    warn(
+        "Could not install ungoogled-chromium; install it with: "
+        f"sudo dnf copr enable -y {UNGOOGLED_CHROMIUM_COPR} "
+        "&& sudo dnf install -y ungoogled-chromium"
+    )
+    return False
+
+
+def set_default_browser() -> None:
+    """Deja ungoogled-chromium como navegador predeterminado."""
+    if not have("xdg-mime"):
+        warn("xdg-mime is missing; set ungoogled-chromium as the default browser")
+        return
+    for mime in (
+        "x-scheme-handler/http",
+        "x-scheme-handler/https",
+        "text/html",
+    ):
+        run(
+            ["xdg-mime", "default", UNGOOGLED_CHROMIUM_DESKTOP, mime],
+            check=False,
+        )
+    if have("xdg-settings"):
+        run(
+            ["xdg-settings", "set", "default-web-browser", UNGOOGLED_CHROMIUM_DESKTOP],
+            check=False,
+        )
+        check = run(
+            ["xdg-settings", "get", "default-web-browser"],
+            check=False,
+            capture=True,
+        )
+        current = (check.stdout or "").strip()
+        if current == UNGOOGLED_CHROMIUM_DESKTOP:
+            ok(f"default browser: {UNGOOGLED_CHROMIUM_DESKTOP}")
+        else:
+            warn(
+                "Could not verify the default browser "
+                f"(current: {current or 'unknown'})"
+            )
+    else:
+        ok(f"https handler set to {UNGOOGLED_CHROMIUM_DESKTOP}")
+
+
+def configure_browser() -> None:
+    """Instala el Chromium nativo del COPR y lo deja como navegador default."""
+    if install_ungoogled_chromium():
+        # Recién cuando el reemplazo está instalado, quitamos los otros.
+        remove_conflicting_browsers()
+        set_default_browser()
+    else:
+        warn(
+            "ungoogled-chromium is not installed; Firefox/Falkon were left "
+            "untouched to avoid leaving the system without a browser"
+        )
+
+
+def opencode_has_server(name: str) -> bool:
+    if not OPENCODE_CONFIG.is_file():
+        return False
+    try:
+        data = json.loads(OPENCODE_CONFIG.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    mcp = data.get("mcp")
+    if not isinstance(mcp, dict):
+        return False
+    servers = mcp.get("servers")
+    return isinstance(servers, dict) and name in servers
+
+
+def register_browse_mcp(binary: Path) -> bool:
+    log("Registering the browse MCP in OpenCode")
+    result = run(
+        [
+            str(binary),
+            "install",
+            "-a",
+            "opencode",
+            "--no-open",
+            "--no-wait",
+            "--no-modify-path",
+        ],
+        check=False,
+    )
+    if result.returncode == 0 and opencode_has_server("browse"):
+        ok("browse MCP registered in OpenCode")
+        return True
+    warn(
+        "browse could not register its MCP in OpenCode; run: "
+        f"{binary} install -a opencode"
+    )
+    return False
+
+
+def browse_status() -> dict[str, object]:
+    binary = browse_binary()
+    if not browse_works(binary):
+        return {}
+    result = run([str(binary), "status", "--json"], check=False, capture=True)
+    try:
+        data = json.loads(result.stdout or "")
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def browse_extension_connected(status: dict[str, object]) -> bool:
+    extension = status.get("extension")
+    return isinstance(extension, dict) and bool(extension.get("connected"))
+
+
+def browse_connection() -> tuple[bool, str]:
+    """Devuelve (conectado, id/name del navegador por defecto)."""
+    status = browse_status()
+    if not browse_extension_connected(status):
+        return False, ""
+    extension = status.get("extension")
+    if isinstance(extension, dict):
+        browsers = extension.get("browsers")
+        if isinstance(browsers, list):
+            for browser in browsers:
+                if isinstance(browser, dict) and browser.get("default"):
+                    return True, str(browser.get("id") or browser.get("name") or "")
+    return True, ""
+
+
+def browse_extension_hint() -> Path | None:
+    return find_browse_extension()
+
+
+def install_browse() -> Path | None:
+    """Instala la extensión dev, el CLI y el MCP browse de OpenCode."""
+    if not INSTALL_OPENCODE:
+        dim("OpenCode Browse skipped (OpenCode not selected).")
+        return None
+
+    browser_ok = pkg_installed("ungoogled-chromium")
+    extension = ensure_browse_extension()
+
+    binary = browse_binary()
+    if not browse_works(binary):
+        log("Installing the browse CLI")
+        try:
+            script = fetch_text(BROWSE_INSTALL_URL, timeout=60)
+            run(
+                ["bash", "-s", "--", "--no-setup"],
+                input_text=script,
+                check=False,
+            )
+        except Exception as exc:  # noqa: BLE001 - report and continue
+            warn(f"Could not download the browse installer: {exc}")
+        binary = browse_binary()
+        if not browse_works(binary):
+            warn(
+                "browse is not installed; install it with: "
+                "curl -fsSL https://opencode.ai/browse/install | bash"
+            )
+            return extension
+        ok(f"browse installed: {binary}")
+    else:
+        ok(f"browse already installed: {binary}")
+        if UPDATE_MODE or REINSTALL:
+            run([str(binary), "update"], check=False)
+
+    if not opencode_has_server("browse"):
+        register_browse_mcp(binary)
+    else:
+        ok("browse MCP already registered in OpenCode")
+
+    if browse_extension_connected(browse_status()):
+        ok("browse extension is connected")
+        return extension
+
+    if not browser_ok:
+        warn("browse: ungoogled-chromium is not installed; the extension cannot load")
+    if extension is None:
+        warn("browse: the extension could not be prepared; see the install log")
+    return extension
+
+
+def run_interactive(command: list[object]) -> int:
+    """Ejecuta un comando con la terminal del usuario (por ejemplo browse pair)."""
+    try:
+        result = subprocess.run([str(part) for part in command], check=False)
+    except OSError as exc:
+        warn(f"Could not run {command[0]}: {exc}")
+        return 1
+    return result.returncode
+
+
+def guide_browse_setup(extension: Path) -> None:
+    """Guía la carga/pareo manual de la extensión y ejecuta browse pair."""
+    if browse_extension_connected(browse_status()):
+        return
+    binary = browse_binary()
+    if not browse_works(binary):
+        return
+
+    if not sys.stdin.isatty() or ASSUME_YES:
+        warn("browse: manual step pending (load and pair the extension)")
+        warn(f"  extension: {extension}")
+        warn("  chrome://extensions -> Developer mode -> Load unpacked")
+        warn("  ~/.local/bin/browse pair")
+        return
+
+    print()
+    print_bold("OpenCode Browse: paso manual")
+    print("  En ungoogled-chromium:")
+    print("    chrome://extensions -> Developer mode -> Load unpacked")
+    print(f"    {extension}")
+    print("  La extensión va descomprimida; no necesitás Chrome Web Store para Browse.")
+    print(
+        "  Si quedó un pareo viejo: "
+        '~/.local/bin/browse pair --revoke "Chromium on fedora"'
+    )
+    print()
+    try:
+        input("  Presioná Enter cuando la extensión esté cargada... ")
+    except EOFError:
+        return
+
+    print()
+    print("  Ejecutando `browse pair`; el código se muestra abajo.")
+    print("  En Chromium: detalles de la extensión -> Opciones -> Pair with a code.")
+    print()
+    result = run_interactive([str(binary), "pair"])
+    if browse_extension_connected(browse_status()):
+        ok("browse extension is connected")
+        return
+    warn(
+        "browse: todavía no está conectado. Repetí `~/.local/bin/browse pair` "
+        "cuando la extensión esté cargada"
+    )
+    if result != 0:
+        warn(f"  browse pair salió con código {result}")
+
+
 def version_parts(value: str) -> tuple[int, ...] | None:
     """'v2.4.5-1' -> (2, 4, 5); None si no hay números."""
     value = value.strip().lstrip("vV").split("-", 1)[0]
@@ -3005,7 +3547,7 @@ def confirm_pi_update(installed: str, latest: str) -> bool:
 def install_pi() -> None:
     """Busca la última release de Pi, verifica SHA256 e instala el binario."""
     if not INSTALL_PI:
-        dim("Pi skipped (--no-pi).")
+        dim("Pi skipped (optional; use --with-pi or select it in the menu).")
         return
 
     log("Checking the latest Pi release on GitHub")
@@ -3190,7 +3732,7 @@ def write_openclaw_mcp_config() -> None:
 def install_openclaw() -> None:
     """Instala OpenClaw desde los repositorios de Fedora (paquete `openclaw`)."""
     if not INSTALL_OPENCLAW:
-        dim("OpenClaw skipped (--no-openclaw or deselected).")
+        dim("OpenClaw skipped (optional; use --with-openclaw or select it in the menu).")
         return
 
     log("Installing OpenClaw from Fedora repositories")
@@ -3288,6 +3830,8 @@ def install_workstation() -> None:
             "procps-ng",
             "python3",
             "uv",
+            "xdg-utils",
+            "xdg-user-dirs",
             "libsecret",
             "gnome-keyring",
             "zenity",
@@ -3367,10 +3911,18 @@ def install_workstation() -> None:
     with progress("Desktop Plus"):
         ensure_lxqt_xdg_open()
         install_desktop_plus()
-    with progress("OpenClaw"):
-        install_openclaw()
-    with progress("Pi"):
-        install_pi()
+    with progress("navegador"):
+        configure_browser()
+    if INSTALL_OPENCLAW:
+        with progress("OpenClaw"):
+            install_openclaw()
+    else:
+        dim("OpenClaw skipped (optional; use --with-openclaw or select it in the menu).")
+    if INSTALL_PI:
+        with progress("Pi"):
+            install_pi()
+    else:
+        dim("Pi skipped (optional; use --with-pi or select it in the menu).")
 
     with progress("JDK"):
         if have("javac") and not (UPDATE_MODE or REINSTALL):
@@ -3503,6 +4055,8 @@ def install_workstation() -> None:
                         script = response.read().decode("utf-8", "replace")
                     run(["bash"], input_text=script)
                     ok("OpenCode CLI installed")
+        with progress("OpenCode Browse"):
+            install_browse()
     else:
         dim("OpenCode Desktop skipped (--no-opencode or deselected).")
     ensure_path_line()
@@ -3671,6 +4225,11 @@ def install_workstation() -> None:
 
         verify_mcp_stack()
 
+    if INSTALL_OPENCODE:
+        browse_extension = find_browse_extension()
+        if browse_extension:
+            guide_browse_setup(browse_extension)
+
 
 def node_major(binary: str) -> int:
     try:
@@ -3787,6 +4346,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="also install the OpenCode terminal CLI",
     )
     parser.add_argument(
+        "--with-pi",
+        action="store_true",
+        help="also install the optional Pi coding agent",
+    )
+    parser.add_argument(
+        "--with-openclaw",
+        action="store_true",
+        help="also install the optional OpenClaw assistant from Fedora",
+    )
+    parser.add_argument(
         "--no-opencode",
         action="store_true",
         help="do not install OpenCode Desktop (interactive runs ask instead)",
@@ -3794,12 +4363,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--no-pi",
         action="store_true",
-        help="do not install the Pi coding agent (interactive runs ask instead)",
+        help="do not preselect Pi (off by default; the interactive menu can still choose it)",
     )
     parser.add_argument(
         "--no-openclaw",
         action="store_true",
-        help="do not install OpenClaw from Fedora",
+        help="do not preselect OpenClaw (off by default; the interactive menu can still choose it)",
     )
     parser.add_argument(
         "--no-rust-anything",
@@ -3817,8 +4386,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 APP_CHOICES = {
     "opencode": "OpenCode Desktop (GUI agent)",
-    "pi": "Pi coding agent (CLI)",
-    "openclaw": "OpenClaw personal assistant",
+    "pi": "Pi coding agent (CLI, optional)",
+    "openclaw": "OpenClaw personal assistant (optional)",
     "rust-anything": "Rust migration harness (MCP + skill)",
 }
 
@@ -3837,26 +4406,42 @@ def selected_apps() -> list[str]:
 
 
 def choose_apps() -> None:
-    """En una sesión interactiva, pregunta qué agentes quiere instalar."""
+    """En una sesión interactiva, pregunta qué agentes quiere instalar.
+
+    Por defecto quedan seleccionados OpenCode y rust-anything. Pi y OpenClaw
+    son optativos: no se instalan si el usuario acepta el default.
+    """
     global INSTALL_OPENCODE, INSTALL_PI, INSTALL_OPENCLAW, INSTALL_RUST_ANYTHING
 
     if ASSUME_YES or not sys.stdin.isatty():
         return
 
+    enabled = {
+        "opencode": INSTALL_OPENCODE,
+        "pi": INSTALL_PI,
+        "openclaw": INSTALL_OPENCLAW,
+        "rust-anything": INSTALL_RUST_ANYTHING,
+    }
+    default_names = [name for name in APP_CHOICES if enabled[name]]
+    default_label = ",".join(default_names) or "none"
+
     print()
     print_bold("Select the agents/apps to install")
     for number, (name, description) in enumerate(APP_CHOICES.items(), 1):
         print(f"  {number}) {name:<14} {description}")
-    print('  Enter or "all" = all four; "none" = none.')
+    print(f'  Enter = {default_label}; "all" = all four; "none" = none.')
     print('  You can also type numbers or names, e.g. "1,3" or "pi openclaw".')
 
     chosen: set[str] | None = None
     for _ in range(3):
         try:
-            answer = input("Apps [all]: ").strip().lower()
+            answer = input(f"Apps [{default_label}]: ").strip().lower()
         except EOFError:
-            answer = "all"
-        if not answer or answer in ("all", "todos", "*"):
+            answer = ""
+        if not answer:
+            chosen = set(default_names)
+            break
+        if answer in ("all", "todos", "*"):
             chosen = set(APP_CHOICES)
             break
         if answer in ("none", "ninguno", "n"):
@@ -3886,8 +4471,8 @@ def choose_apps() -> None:
         break
 
     if chosen is None:
-        warn("Could not read the selection; installing everything")
-        chosen = set(APP_CHOICES)
+        warn("Could not read the selection; keeping the default selection")
+        chosen = set(default_names)
 
     INSTALL_OPENCODE = "opencode" in chosen
     INSTALL_PI = "pi" in chosen
@@ -3926,7 +4511,7 @@ def dry_run_plan() -> None:
         )
     print(
         "  1. Install dnf-plugins-core, git, curl, tar, unzip, procps-ng, "
-        "python3, uv,\n     libsecret, gnome-keyring, zenity, "
+        "python3, uv,\n     xdg-utils, xdg-user-dirs, libsecret, gnome-keyring, zenity, "
         "Node 22 (nodejs22 + nodejs22-npm when available),\n     "
         "and the EGL/GLES provider available in this release:\n     "
         "mesa-libEGL/libglvnd-egl and mesa-libGLES/libglvnd-gles\n     "
@@ -4007,7 +4592,7 @@ def dry_run_plan() -> None:
             f"Check the latest Pi release on GitHub ({PI_REPO}), verify its "
             "SHA256SUMS and install/update ~/.local/bin/pi."
             if INSTALL_PI
-            else "Skip Pi (--no-pi or deselected)."
+            else "Skip Pi (optional; use --with-pi or select it in the menu)."
         )
     )
     print(
@@ -4016,12 +4601,21 @@ def dry_run_plan() -> None:
             "Install OpenClaw from the Fedora repositories (dnf install openclaw), "
             "register rea, romdev and github, and start its Control UI gateway."
             if INSTALL_OPENCLAW
-            else "Skip OpenClaw (--no-openclaw or deselected)."
+            else "Skip OpenClaw (optional; use --with-openclaw or select it in the menu)."
         )
     )
     print(
         " 18. On LXQt, install qtxdg-tools when missing so Desktop Plus can "
         "open the GitHub login page in the browser."
+    )
+    print(
+        " 19. Install ungoogled-chromium from the COPR "
+        f"{UNGOOGLED_CHROMIUM_COPR}, remove Firefox/Falkon and set it as the "
+        "default browser."
+    )
+    print(
+        " 20. Install the OpenCode Browse dev extension and register the "
+        "browse MCP in OpenCode."
     )
 
 
@@ -4055,8 +4649,17 @@ def main(argv: list[str] | None = None) -> int:
     TOKEN_RESET = args.token_reset
     INSTALL_GITHUB = not args.no_github
     INSTALL_OPENCODE = not args.no_opencode
-    INSTALL_PI = not args.no_pi
-    INSTALL_OPENCLAW = not args.no_openclaw
+    # Pi y OpenClaw son optativos: no se instalan en una corrida normal. En
+    # update/reinstall solo se incluyen si ya están presentes, salvo que se
+    # pidan explícitamente con --with-pi / --with-openclaw.
+    installed_pi = (BIN_DIR / "pi").is_file() or have("pi")
+    installed_openclaw = have("openclaw")
+    INSTALL_PI = (
+        args.with_pi or ((UPDATE_MODE or REINSTALL) and installed_pi)
+    ) and not args.no_pi
+    INSTALL_OPENCLAW = (
+        args.with_openclaw or ((UPDATE_MODE or REINSTALL) and installed_openclaw)
+    ) and not args.no_openclaw
     INSTALL_RUST_ANYTHING = not args.no_rust_anything
     WITH_CLI = args.with_cli
 
@@ -4173,7 +4776,10 @@ def _main(os_release: dict[str, str]) -> int:
 
     if UPDATE_MODE or REINSTALL:
         mode = "Update" if UPDATE_MODE else "Reinstall"
-        dim(f"{mode} mode: keeping all selected agents (use --no-* to exclude).")
+        dim(
+            f"{mode} mode: keeping the selected agents "
+            "(use --with-pi/--with-openclaw to add optional ones, --no-* to exclude)."
+        )
     else:
         choose_apps()
 
@@ -4206,6 +4812,9 @@ def _main(os_release: dict[str, str]) -> int:
     print("  2. Check the environment:")
     print("       ~/.local/bin/recomp-doctor")
     print()
+    browse_connected, browse_browser = (
+        browse_connection() if INSTALL_OPENCODE else (False, "")
+    )
     if INSTALL_OPENCODE:
         print("  3. Open the OpenCode desktop app (menu → OpenCode) and run /reload, then /mcp.")
         print("     If the app was already open before the servers started, opencode caches the")
@@ -4220,6 +4829,18 @@ def _main(os_release: dict[str, str]) -> int:
         print("  3d. rust-anything: `rust-anything analyze .` or `rust-anything go -- <workload>`.")
         print("      The MCP server and the skill are already registered in OpenCode.")
         print("      Porting needs a Rust toolchain: rustup or `dnf install rust cargo`.")
+    if INSTALL_OPENCODE and browse_binary().is_file():
+        if browse_connected:
+            suffix = f" ({browse_browser})" if browse_browser else ""
+            print(f"  3e. OpenCode Browse: Extension connected{suffix}.")
+        else:
+            print("  3e. OpenCode Browse: extension not connected yet.")
+            print("      Load the unpacked extension in ungoogled-chromium:")
+            extension = browse_extension_hint()
+            if extension:
+                print(f"        {extension}")
+            print("      chrome://extensions -> Developer mode -> Load unpacked.")
+            print("      Then run `~/.local/bin/browse pair` and enter the code in the extension.")
     print()
     print("  4. Smoke test:")
     print('       "Use rea to open /usr/bin/ls and show me the binary_overview."')
