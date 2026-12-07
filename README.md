@@ -597,6 +597,22 @@ sudo dnf install desktop-plus
 
 Abrilo desde Activities o con `desktop-plus`. No es un producto oficial de GitHub.
 
+**En LXQt, el login por navegador necesita `qtxdg-tools`.** `xdg-open` delega en
+`qtxdg-mat` cuando detecta LXQt, pero Fedora no instala `qtxdg-tools` por defecto y
+`xdg-utils` no lo declara como dependencia. Sin él, `xdg-open` sale con código 3 y
+Desktop Plus (Electron) se traga el error: el botón "Continue with browser" no abre
+nada y el OAuth de GitHub queda cancelado como `Error: cancelled`. `run.py` detecta la
+sesión LXQt (`XDG_CURRENT_DESKTOP`, `XDG_SESSION_DESKTOP` o `lxqt-session` corriendo) e
+instala el paquete si falta. Para repararlo a mano:
+
+```bash
+sudo dnf install -y qtxdg-tools
+command -v qtxdg-mat    # debe imprimir /usr/bin/qtxdg-mat
+```
+
+Como workaround, `gio open https://github.com/login/oauth/authorize` sí funciona porque
+no pasa por xdg-utils.
+
 #### 6.10 OpenClaw (paquete de Fedora)
 
 `run.py` instala **OpenClaw desde los repositorios de Fedora**, sin bajar AppImages ni

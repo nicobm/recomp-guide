@@ -69,7 +69,7 @@ def _preload_stdlib() -> None:
 
 _preload_stdlib()
 
-SCRIPT_VERSION = "3.7.3"
+SCRIPT_VERSION = "3.7.4"
 REPO_URL = "https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL = "https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.py"
 OPENCODE_REPO = "anomalyco/opencode"
@@ -490,6 +490,29 @@ def first_available_package(*packages: str) -> str:
         if pkg_available(package):
             return package
     return ""
+
+
+def is_lxqt_session() -> bool:
+    """True si la sesión gráfica actual (o la del usuario) es LXQt.
+
+    En Fedora 45 LXQt, XDG_CURRENT_DESKTOP puede ser "LXQt:miriway:mir".
+    Si run.py se ejecuta desde una TTY o por SSH, las variables XDG pueden
+    faltar; en ese caso se mira si lxqt-session está corriendo.
+    """
+    desktops = " ".join(
+        os.environ.get(name, "")
+        for name in ("XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION")
+    ).lower()
+    if "lxqt" in desktops:
+        return True
+    if have("lxqt-session") and have("pgrep"):
+        result = run(
+            ["pgrep", "-x", "lxqt-session"],
+            check=False,
+            capture=True,
+        )
+        return result.returncode == 0
+    return False
 
 
 def ensure_path_line() -> None:
@@ -1799,6 +1822,15 @@ def main():
         except (OSError, subprocess.SubprocessError):
             pass
     print("  github tok:   %s" % ("configured" if configured else "missing"))
+    lxqt = " ".join(
+        os.environ.get(name, "")
+        for name in ("XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION")
+    ).lower()
+    if "lxqt" in lxqt:
+        print(
+            "  lxqt links:   %s"
+            % ("ready" if shutil.which("qtxdg-mat") else "missing qtxdg-tools")
+        )
     print()
     print("-- HTTP --")
     print("  rea  /mcp:  %s" % probe_mcp("http://127.0.0.1:8082/mcp"))
@@ -2590,6 +2622,59 @@ def dnf_upgrade(packages: list[str]) -> None:
         warn("dnf upgrade failed for: " + ", ".join(installed))
 
 
+def ensure_lxqt_xdg_open() -> None:
+    """Deja funcionando xdg-open en LXQt para el login por navegador.
+
+    En LXQt, xdg-utils delega en `qtxdg-mat`, que provee el paquete
+    `qtxdg-tools`. Fedora no lo instala con LXQt y xdg-utils no lo declara
+    como dependencia. Sin él, `xdg-open` termina con código 3; Electron
+    (Desktop Plus) ignora ese código y "Continue with browser" no abre nada,
+    así que el OAuth de GitHub queda cancelado sin mostrar el error.
+
+    Es idempotente: si `qtxdg-tools` ya está instalado y `qtxdg-mat` existe,
+    no ejecuta dnf ni modifica nada.
+    """
+    if not is_lxqt_session():
+        dim("Not an LXQt session; skipping the qtxdg-tools check")
+        return
+
+    log("LXQt detected: checking qtxdg-tools for xdg-open")
+    package_installed = pkg_installed("qtxdg-tools")
+    backend_ready = have("qtxdg-mat")
+
+    if package_installed and backend_ready:
+        ok("qtxdg-tools is installed; xdg-open can open links")
+        return
+    if backend_ready:
+        # qtxdg-mat works even if rpm does not know the package (manual install).
+        ok("qtxdg-mat is available; xdg-open can open links")
+        return
+
+    if not pkg_available("qtxdg-tools"):
+        warn(
+            "LXQt needs qtxdg-tools so xdg-open can open links, but the "
+            "package is not available in the enabled repositories"
+        )
+        return
+
+    weak_deps = ["--setopt=install_weak_deps=False"]
+    if package_installed:
+        log("qtxdg-tools is installed but qtxdg-mat is missing; reinstalling")
+        dnf_command = ["dnf", "reinstall", "-y", *weak_deps, "qtxdg-tools"]
+    else:
+        log("qtxdg-tools is not installed; installing it for xdg-open")
+        dnf_command = ["dnf", "install", "-y", *weak_deps, "qtxdg-tools"]
+
+    run(dnf_command, sudo=True, check=False)
+    if have("qtxdg-mat"):
+        ok("qtxdg-tools installed; Desktop Plus can open the GitHub login page")
+    else:
+        warn(
+            "Could not install qtxdg-tools; xdg-open cannot open links in "
+            "LXQt (exit 3). Install it with: sudo dnf install qtxdg-tools"
+        )
+
+
 def install_desktop_plus() -> None:
     """Instala o actualiza Desktop Plus, el fork de GitHub Desktop para Linux."""
     log("Installing Desktop Plus")
@@ -3280,6 +3365,7 @@ def install_workstation() -> None:
         configure_sudo_gui()
 
     with progress("Desktop Plus"):
+        ensure_lxqt_xdg_open()
         install_desktop_plus()
     with progress("OpenClaw"):
         install_openclaw()
@@ -3932,6 +4018,10 @@ def dry_run_plan() -> None:
             if INSTALL_OPENCLAW
             else "Skip OpenClaw (--no-openclaw or deselected)."
         )
+    )
+    print(
+        " 18. On LXQt, install qtxdg-tools when missing so Desktop Plus can "
+        "open the GitHub login page in the browser."
     )
 
 
