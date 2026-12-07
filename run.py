@@ -46,6 +46,7 @@ import threading
 import time
 import urllib.request
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 
 
@@ -74,7 +75,7 @@ def _preload_stdlib() -> None:
 
 _preload_stdlib()
 
-SCRIPT_VERSION = "3.9.0"
+SCRIPT_VERSION = "3.10.1"
 REPO_URL = "https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL = "https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.py"
 OPENCODE_REPO = "anomalyco/opencode"
@@ -94,6 +95,11 @@ RUST_ANYTHING_TRIPLES = {
     "aarch64": "aarch64-unknown-linux-gnu",
 }
 GHIDRA_COPR = "davidgf/ghidra"
+JDK_PACKAGES = (
+    "java-25-openjdk-devel",
+    "java-21-openjdk-devel",
+    "java-latest-openjdk-devel",
+)
 GITHUB_MCP_REPO = "github/github-mcp-server"
 GITHUB_MCP_TOOLSETS = "repos,issues,pull_requests"
 NPM_ALLOW_SCRIPTS = "romdevtools,@kmamal/sdl,native-gles,@scarf/scarf,native-dawn"
@@ -308,12 +314,37 @@ def dim(message: str) -> None:
     verbose(f"{C_DIM}{message}{C_RESET}")
 
 
+def version_label(value: str) -> str:
+    """'mcp-proxy 0.15.2' -> 'v0.15.2'; vacío si no hay un número de versión."""
+    text = (value or "").strip()
+    if not text:
+        return ""
+    token = text.splitlines()[0].split()[-1].strip().strip('"')
+    if not token or not any(char.isdigit() for char in token):
+        return ""
+    return token if token[:1].lower() == "v" else f"v{token}"
+
+
 @contextlib.contextmanager
 def progress(
-    label: str, *, verb: str = "Instalando", done: str = "instalado"
+    label: str,
+    *,
+    verb: str = "Instalando",
+    done: str = "instalado",
+    version: str | Callable[[], str] | None = None,
 ) -> object:
     """Línea única con spinner en modo silencioso; detalle solo con --verbose."""
     global PROGRESS_ACTIVE, _PROGRESS_ERRORS, PROGRESS_DEPTH
+
+    def finished_label() -> str:
+        raw = ""
+        if version is not None:
+            try:
+                raw = version() if callable(version) else version
+            except Exception:  # noqa: BLE001 - una versión no debe romper la línea
+                raw = ""
+        label_version = version_label(str(raw or ""))
+        return f"{label} {label_version}" if label_version else label
 
     if VERBOSE:
         print(f"{C_CYAN}==>{C_RESET} {label}", flush=True)
@@ -338,11 +369,11 @@ def progress(
             if failed:
                 print(f"✖ {label} falló", flush=True)
             elif _PROGRESS_ERRORS:
-                print(f"⚠ {label} terminó con avisos", flush=True)
+                print(f"⚠ {finished_label()} terminó con avisos", flush=True)
                 for text in _PROGRESS_ERRORS:
                     print(text, file=sys.stderr, flush=True)
             else:
-                print(f"✔ {label} {done}", flush=True)
+                print(f"✔ {finished_label()} {done}", flush=True)
         return
 
     frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
@@ -380,11 +411,14 @@ def progress(
             for text in _PROGRESS_ERRORS:
                 print(text, file=sys.stderr, flush=True)
         elif _PROGRESS_ERRORS:
-            print(f"{C_YELLOW}⚠{C_RESET} {label} terminó con avisos", flush=True)
+            print(
+                f"{C_YELLOW}⚠{C_RESET} {finished_label()} terminó con avisos",
+                flush=True,
+            )
             for text in _PROGRESS_ERRORS:
                 print(text, file=sys.stderr, flush=True)
         else:
-            print(f"{C_GREEN}✔{C_RESET} {label} {done}", flush=True)
+            print(f"{C_GREEN}✔{C_RESET} {finished_label()} {done}", flush=True)
 
 
 def have(command: str) -> bool:
@@ -1822,6 +1856,9 @@ def browse_connection():
                     browser.get("id") or browser.get("name") or "?"
                 )
         return "connected"
+    state = str(data.get("pairingState") or extension.get("pairingState") or "")
+    if state.startswith("paired"):
+        return "paired (browser offline)"
     return "not connected"
 
 
@@ -3312,9 +3349,39 @@ def browse_extension_connected(status: dict[str, object]) -> bool:
     return isinstance(extension, dict) and bool(extension.get("connected"))
 
 
-def browse_connection() -> tuple[bool, str]:
+def browse_pairing_state(status: dict[str, object]) -> str:
+    state = str(status.get("pairingState") or "")
+    extension = status.get("extension")
+    if isinstance(extension, dict):
+        state = str(extension.get("pairingState") or state)
+    return state
+
+
+def browse_is_paired(status: dict[str, object] | None = None) -> bool:
+    """True si el navegador ya fue pareado, esté conectado ahora o no."""
+    if status is None:
+        status = browse_status()
+    state = browse_pairing_state(status)
+    if state == "connected" or state.startswith("paired"):
+        return True
+    if state:
+        return False
+    # Sin relay no hay pairingState: consultamos la lista local de pareos.
+    binary = browse_binary()
+    if not browse_works(binary):
+        return False
+    result = run([str(binary), "pair", "--list"], check=False, capture=True)
+    if result.returncode != 0:
+        return False
+    output = (result.stdout or "").strip()
+    return bool(output) and not output.lower().startswith("no paired browsers")
+
+
+def browse_connection(
+    status: dict[str, object] | None = None,
+) -> tuple[bool, str]:
     """Devuelve (conectado, id/name del navegador por defecto)."""
-    status = browse_status()
+    status = browse_status() if status is None else status
     if not browse_extension_connected(status):
         return False, ""
     extension = status.get("extension")
@@ -3426,8 +3493,12 @@ def install_browse() -> Path | None:
     else:
         ok("browse MCP already registered in OpenCode")
 
-    if browse_extension_connected(browse_status()):
+    status = browse_status()
+    if browse_extension_connected(status):
         ok("browse extension is connected")
+        return extension
+    if browse_is_paired(status):
+        ok("browse extension is already paired (browser not connected)")
         return extension
 
     if not browser_ok:
@@ -3449,10 +3520,14 @@ def run_interactive(command: list[object]) -> int:
 
 def guide_browse_setup(extension: Path) -> None:
     """Guía la carga/pareo manual de la extensión y ejecuta browse pair."""
-    if browse_extension_connected(browse_status()):
+    status = browse_status()
+    if browse_extension_connected(status):
         return
     binary = browse_binary()
     if not browse_works(binary):
+        return
+    if browse_is_paired(status):
+        ok("browse extension is already paired; open the browser to reconnect")
         return
 
     if not sys.stdin.isatty() or ASSUME_YES:
@@ -3460,6 +3535,10 @@ def guide_browse_setup(extension: Path) -> None:
         warn(f"  extension: {extension}")
         warn("  chrome://extensions -> Developer mode -> Load unpacked")
         warn("  ~/.local/bin/browse pair")
+        return
+
+    if not confirm("¿Cargar y parear la extensión de OpenCode Browse ahora?", "n"):
+        ok("browse: pareo omitido; ejecutá ~/.local/bin/browse pair cuando quieras")
         return
 
     print()
@@ -3521,9 +3600,11 @@ def version_at_least(installed: str, latest: str) -> bool:
     )
 
 
-def installed_opencode_version() -> str:
+def rpm_version(package: str) -> str:
+    if not have("rpm"):
+        return ""
     result = run(
-        ["rpm", "-q", "--qf", "%{VERSION}", "opencode"],
+        ["rpm", "-q", "--qf", "%{VERSION}", package],
         check=False,
         capture=True,
     )
@@ -3531,6 +3612,198 @@ def installed_opencode_version() -> str:
         return ""
     output = (result.stdout or "").strip()
     return output.splitlines()[0] if output else ""
+
+
+def installed_opencode_version() -> str:
+    return rpm_version("opencode")
+
+
+def dnf_latest_version(package: str) -> str:
+    """Versión más nueva en los metadatos ya cacheados; no toca la red."""
+    if not have("dnf"):
+        return ""
+    result = run(
+        [
+            "dnf",
+            "-q",
+            "--cacheonly",
+            "repoquery",
+            "--latest-limit",
+            "1",
+            "--qf",
+            "%{version}",
+            package,
+        ],
+        check=False,
+        capture=True,
+    )
+    if result.returncode != 0:
+        return ""
+    output = (result.stdout or "").strip()
+    return output.splitlines()[0] if output else ""
+
+
+def npm_package_version(directory: Path) -> str:
+    try:
+        data = json.loads(
+            (directory / "package.json").read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    return str(data.get("version") or "")
+
+
+def fetch_json_quiet(url: str, *, timeout: int = 8) -> object | None:
+    """Consulta JSON opcional: sin reintentos ni avisos si no hay red."""
+    request = urllib.request.Request(
+        url, headers={"User-Agent": f"recomp-guide/{SCRIPT_VERSION}"}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.load(response)
+    except Exception:  # noqa: BLE001 - la comprobación es best-effort
+        return None
+
+
+def npm_latest_version(package: str) -> str:
+    data = fetch_json_quiet(f"https://registry.npmjs.org/{package}/latest")
+    if not isinstance(data, dict):
+        return ""
+    return str(data.get("version") or "")
+
+
+def pypi_latest_version(package: str) -> str:
+    data = fetch_json_quiet(f"https://pypi.org/pypi/{package}/json")
+    if not isinstance(data, dict):
+        return ""
+    info = data.get("info")
+    if not isinstance(info, dict):
+        return ""
+    return str(info.get("version") or "")
+
+
+def installed_command_version(binary: Path, *args: str) -> str:
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        return ""
+    result = run([str(binary), *args], check=False, capture=True)
+    if result.returncode != 0:
+        return ""
+    output = (result.stdout or result.stderr or "").strip()
+    return output.splitlines()[0] if output else ""
+
+
+def installed_desktop_plus_version() -> str:
+    return rpm_version("desktop-plus")
+
+
+def installed_ungoogled_chromium_version() -> str:
+    return rpm_version("ungoogled-chromium")
+
+
+def installed_jdk_package() -> tuple[str, str]:
+    for package in JDK_PACKAGES:
+        value = rpm_version(package)
+        if value:
+            return package, value
+    return "", ""
+
+
+def installed_jdk_version() -> str:
+    return installed_jdk_package()[1]
+
+
+def installed_node24_version() -> str:
+    return rpm_version("nodejs24")
+
+
+def installed_ghidra_version() -> str:
+    value = rpm_version("ghidra")
+    if value:
+        return value
+    properties = Path(GHIDRA_DIR) / "Ghidra" / "application.properties"
+    try:
+        for line in properties.read_text(encoding="utf-8").splitlines():
+            if line.startswith("application.version="):
+                return line.split("=", 1)[1].strip()
+    except OSError:
+        pass
+    return ""
+
+
+def installed_openclaw_version() -> str:
+    return rpm_version("openclaw")
+
+
+def installed_mcp_proxy_version() -> str:
+    output = installed_command_version(BIN_DIR / "mcp-proxy", "--version")
+    return output.split()[-1] if output else ""
+
+
+def installed_rea_version() -> str:
+    package = NPM_GLOBAL / "lib" / "node_modules" / "rea-agents"
+    return npm_package_version(package) or installed_command_version(
+        NPM_GLOBAL / "bin" / "rea", "--version"
+    )
+
+
+def installed_romdev_version() -> str:
+    package = NPM_GLOBAL / "lib" / "node_modules" / "romdevtools"
+    return npm_package_version(package)
+
+
+def check_outdated_components() -> None:
+    """Avisa si un componente quedó atrás respecto de repos, npm, PyPI o GitHub."""
+    outdated: list[tuple[str, str, str]] = []
+
+    def check(label: str, installed: str, latest: str) -> None:
+        if installed and latest and not version_at_least(installed, latest):
+            outdated.append((label, installed, latest))
+
+    if not (UPDATE_MODE or REINSTALL):
+        check(
+            "Desktop Plus",
+            installed_desktop_plus_version(),
+            dnf_latest_version("desktop-plus"),
+        )
+        check(
+            "Ungoogled Chromium",
+            installed_ungoogled_chromium_version(),
+            dnf_latest_version("ungoogled-chromium"),
+        )
+        jdk_package, jdk_version = installed_jdk_package()
+        if jdk_package:
+            check("JDK", jdk_version, dnf_latest_version(jdk_package))
+        check(
+            "Node 24",
+            installed_node24_version(),
+            dnf_latest_version("nodejs24"),
+        )
+        check(
+            "Ghidra",
+            installed_ghidra_version(),
+            dnf_latest_version("ghidra"),
+        )
+        if INSTALL_OPENCLAW:
+            check(
+                "OpenClaw",
+                installed_openclaw_version(),
+                dnf_latest_version("openclaw"),
+            )
+    check(
+        "mcp-proxy",
+        installed_mcp_proxy_version(),
+        pypi_latest_version("mcp-proxy"),
+    )
+    check("REA", installed_rea_version(), npm_latest_version("rea-agents"))
+    check("romdev", installed_romdev_version(), npm_latest_version("romdevtools"))
+
+    if not outdated:
+        return
+    warn("Some components are outdated; run ./run.py --update:")
+    for label, current, latest in outdated:
+        warn(f"  {label}: {current} -> {latest}")
 
 
 def opencode_latest_release() -> dict[str, str] | None:
@@ -3697,7 +3970,9 @@ def installed_pi_version() -> str:
         return ""
     result = run([str(binary), "--version"], check=False, capture=True)
     output = (result.stdout or result.stderr or "").strip()
-    return output.splitlines()[0] if output else ""
+    if not output:
+        return ""
+    return output.splitlines()[0].split()[-1]
 
 
 def pi_latest_release() -> dict[str, str] | None:
@@ -4151,23 +4426,26 @@ def install_workstation() -> None:
         # Si zenity/pinentry se acaban de instalar, desde acá sudo ya usa el diálogo.
         configure_sudo_gui()
 
-    with progress("Desktop Plus"):
+    with progress("Desktop Plus", version=installed_desktop_plus_version):
         ensure_lxqt_xdg_open()
         install_desktop_plus()
-    with progress("navegador"):
+    with progress(
+        "Ungoogled Chromium",
+        version=installed_ungoogled_chromium_version,
+    ):
         configure_browser()
     if INSTALL_OPENCLAW:
-        with progress("OpenClaw"):
+        with progress("OpenClaw", version=installed_openclaw_version):
             install_openclaw()
     else:
         dim("OpenClaw skipped (optional; use --with-openclaw or select it in the menu).")
     if INSTALL_PI:
-        with progress("Pi"):
+        with progress("Pi", version=installed_pi_version):
             install_pi()
     else:
         dim("Pi skipped (optional; use --with-pi or select it in the menu).")
 
-    with progress("JDK"):
+    with progress("JDK", version=installed_jdk_version):
         if have("javac") and not (UPDATE_MODE or REINSTALL):
             ok("JDK already installed; skipping")
         else:
@@ -4198,7 +4476,7 @@ def install_workstation() -> None:
             else:
                 warn("No JDK package found. Ghidra needs Java 21+.")
 
-    with progress("Node 24"):
+    with progress("Node 24", version=installed_node24_version):
         if (
             pkg_installed("nodejs24")
             and node_ok("/usr/bin/node-24")
@@ -4227,7 +4505,7 @@ def install_workstation() -> None:
                     "romdevtools needs Node 24."
                 )
 
-    with progress("Ghidra"):
+    with progress("Ghidra", version=installed_ghidra_version):
         log(f"Installing Ghidra from COPR {GHIDRA_COPR}")
         if pkg_installed("ghidra"):
             ok("Ghidra is already installed")
@@ -4280,7 +4558,7 @@ def install_workstation() -> None:
         ok(f"Ghidra directory: {GHIDRA_DIR}")
 
     if INSTALL_OPENCODE:
-        with progress("OpenCode"):
+        with progress("OpenCode", version=installed_opencode_version):
             install_opencode_desktop()
             if WITH_CLI:
                 log("Installing the OpenCode terminal CLI")
@@ -4298,18 +4576,18 @@ def install_workstation() -> None:
                         script = response.read().decode("utf-8", "replace")
                     run(["bash"], input_text=script)
                     ok("OpenCode CLI installed")
-        with progress("OpenCode Browse"):
+        with progress("OpenCode Browse", version=browse_cli_version):
             install_browse()
     else:
         dim("OpenCode Desktop skipped (--no-opencode or deselected).")
     ensure_path_line()
 
-    with progress("mcp-proxy"):
+    with progress("mcp-proxy", version=installed_mcp_proxy_version):
         install_mcp_proxy()
 
     rea_bin = NPM_GLOBAL / "bin" / "rea"
     rea_package = NPM_GLOBAL / "lib" / "node_modules" / "rea-agents"
-    with progress("REA"):
+    with progress("REA", version=installed_rea_version):
         if (
             rea_bin.is_file()
             and rea_package.is_dir()
@@ -4347,7 +4625,7 @@ def install_workstation() -> None:
     elif not INSTALL_OPENCODE:
         dim("REA skill for OpenCode skipped (OpenCode not selected).")
 
-    with progress("romdev"):
+    with progress("romdev", version=installed_romdev_version):
         log("Installing romdevtools")
         romdev_package = NPM_GLOBAL / "lib" / "node_modules" / "romdevtools"
         node24 = ""
@@ -4426,7 +4704,10 @@ def install_workstation() -> None:
     setup_github_mcp()
 
     if INSTALL_RUST_ANYTHING:
-        with progress("rust-anything"):
+        with progress(
+            "rust-anything",
+            version=installed_rust_anything_version,
+        ):
             install_rust_anything()
     else:
         dim("rust-anything skipped (--no-rust-anything or deselected).")
@@ -4467,6 +4748,8 @@ def install_workstation() -> None:
                 warn("rea doctor reported a problem")
 
         verify_mcp_stack()
+
+    check_outdated_components()
 
     if INSTALL_OPENCODE:
         browse_extension = find_browse_extension()
@@ -5055,8 +5338,10 @@ def _main(os_release: dict[str, str]) -> int:
     print("  2. Check the environment:")
     print("       ~/.local/bin/recomp-doctor")
     print()
-    browse_connected, browse_browser = (
-        browse_connection() if INSTALL_OPENCODE else (False, "")
+    browse_status_data = browse_status() if INSTALL_OPENCODE else {}
+    browse_connected, browse_browser = browse_connection(browse_status_data)
+    browse_paired = (
+        browse_is_paired(browse_status_data) if INSTALL_OPENCODE else False
     )
     if INSTALL_OPENCODE:
         print("  3. Open the OpenCode desktop app (menu → OpenCode) and run /reload, then /mcp.")
@@ -5076,6 +5361,9 @@ def _main(os_release: dict[str, str]) -> int:
         if browse_connected:
             suffix = f" ({browse_browser})" if browse_browser else ""
             print(f"  3e. OpenCode Browse: Extension connected{suffix}.")
+        elif browse_paired:
+            print("  3e. OpenCode Browse: extension paired; open ungoogled-chromium")
+            print("      so the extension reconnects.")
         else:
             print("  3e. OpenCode Browse: extension not connected yet.")
             print("      Load the unpacked extension in ungoogled-chromium:")

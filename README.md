@@ -305,8 +305,11 @@ con un spinner mientras se instala y un `✔` cuando termina:
 
 ```text
 ⠹ Instalando OpenCode...
-✔ OpenCode instalado
+✔ OpenCode v2.4.5 instalado
 ```
+
+La versión instalada aparece junto al `✔` para Desktop Plus, Ungoogled Chromium, JDK,
+Node 24, Ghidra, OpenCode, OpenCode Browse, mcp-proxy, REA, romdev y rust-anything.
 
 Todo el detalle (salida de `dnf`, `npm`, avisos, etc.) se guarda igual en
 `~/.cache/recomp-guide/install-*.log`. Si querés verlo en vivo, pasá `--verbose`, `-verbose` o
@@ -459,6 +462,19 @@ tarda segundos, no minutos.
   esté al día; sirve para reparar.
 - Ninguno de los dos es un `dnf upgrade` global del sistema: solo tocan lo que `run.py`
   administra.
+
+**Aviso de versiones viejas.** Al terminar, `run.py` contrasta lo instalado con lo disponible
+en los metadatos de `dnf` (sin refrescar la red), en npm (`rea-agents`, `romdevtools`), en
+PyPI (`mcp-proxy`) y en las releases de GitHub que ya consulta. Si encuentra una versión más
+nueva, muestra un bloque como:
+
+```text
+[!] Some components are outdated; run ./run.py --update:
+[!]   REA: 6.7.0 -> 7.0.0
+```
+
+Ese chequeo es informativo: no actualiza nada por sí solo. `run.py update` es el que refresca
+los metadatos y aplica las actualizaciones.
 
 Cuando el instalador necesita `sudo`, pide la contraseña con un **diálogo gráfico de GNOME**
 (`zenity`; si todavía no está, usa `pinentry-gnome3`, que suele venir instalado). La
@@ -799,6 +815,10 @@ descomprimirlo; además se comprueba que el ID sea `afeafocngkodbmaipcngoamamfme
 curl -fsSL https://opencode.ai/browse/install | bash -s -- --no-setup
 browse install -a opencode --no-open --no-wait --no-modify-path
 ```
+
+Si la extensión ya está pareada, `run.py` no vuelve a pedir el código: detecta el estado
+`paired-offline`, avisa que abras Chromium para que reconecte y sigue. Si todavía no está
+pareada, pregunta si querés cargarla y parearla ahora; si respondés que no, omite el paso.
 
 Quedan dos pasos manuales porque Chromium exige UI para cargar y parear la extensión:
 
