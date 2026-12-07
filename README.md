@@ -133,7 +133,7 @@ aislamiento: por eso la guía asume una VM.
 | **OpenClaw** (optativo) | Asistente personal de IA | Repositorios base de Fedora (`dnf`) | `/usr/bin/openclaw` + `~/.openclaw/` | Consume los MCP desde `~/.openclaw/openclaw.json` |
 | **Desktop Plus** | Cliente Git gráfico (fork de GitHub Desktop) | Repo RPM `rpm.desktop-plus.org` | `/usr/bin/desktop-plus` | Clonar, diffs, commits, push y PRs |
 | **ungoogled-chromium** | Navegador real sin servicios Google | COPR `wojnilowicz/ungoogled-chromium` (`dnf`) | `/usr/bin/ungoogled-chromium` | Sesiones y logins reales para Browse |
-| **OpenCode Browse** | CLI + extensión Chromium + MCP | `opencode.ai/browse` + ZIP dev | `~/.local/bin/browse` y `OpenCode-Browse-<versión>` en Documentos | Navegar y automatizar el navegador real |
+| **OpenCode Browse** | CLI + extensión Chromium + MCP | `opencode.ai/browse` + ZIP dev verificado con SHA256; versión desde `anomalyco/browse` releases | `~/.local/bin/browse` y `OpenCode-Browse-<versión>` en Documentos | Navegar y automatizar el navegador real |
 | **Paquetes base** | git, curl, zenity, libsecret, etc. | Repositorios base de Fedora (`dnf`) | Rutas del sistema | Soporte del instalador y del keyring |
 
 **Cómo leer la columna Origen:** lo que dice `dnf` viene de los repos de Fedora (o del COPR
@@ -160,7 +160,7 @@ da a OpenCode control del navegador real. No son el mismo binario ni el mismo pa
 | **REA** (`rea`) | HTTP local (vía `mcp-proxy`) | `http://127.0.0.1:8082/mcp` | `rea-agents` + `mcp-proxy` | OpenCode; Pi/OpenClaw si están instalados |
 | **romdev** | HTTP local | `http://127.0.0.1:7331/mcp` | `romdevtools` + Node 24 | OpenCode; Pi/OpenClaw si están instalados |
 | **GitHub MCP** (`github`) | stdio local | `~/.local/bin/recomp-start-github` | `github-mcp-server` (release de GitHub) | OpenCode; Pi/OpenClaw si están instalados y hay token |
-| **OpenCode Browse** (`browse`) | stdio local | `~/.local/bin/browse mcp` | CLI `browse` + extensión dev | OpenCode |
+| **OpenCode Browse** (`browse`) | stdio local | `~/.local/bin/browse mcp` | CLI `browse` + extensión dev (versión y SHA256 del canal dev) | OpenCode |
 | **rust-anything** | stdio local | `~/.local/lib/rust-anything/rust-anything mcp` | `rust-anything` + su skill | OpenCode |
 
 `mcp-proxy` no es un MCP: es el puente stdio ⇄ HTTP que expone `rea mcp` en `:8082`.
@@ -398,8 +398,8 @@ comandos.
     MCP en `~/.openclaw/openclaw.json`, preservando el resto de tu configuración.
 16. Navegador: instala ungoogled-chromium nativo desde el COPR
     `wojnilowicz/ungoogled-chromium`, después quita Firefox y Falkon, lo deja como
-    navegador predeterminado y prepara la extensión dev de OpenCode Browse en
-    `~/Documentos/OpenCode-Browse-<versión>`.
+    navegador predeterminado y prepara la extensión dev de OpenCode Browse (con versión y
+    SHA256 del canal dev) en `~/Documentos/OpenCode-Browse-<versión>`.
 
 **COPR: qué se instala y qué NO se instala desde COPR.** `run.py` habilita exactamente
 **dos COPRs**. Todo lo demás viene de los repositorios oficiales de Fedora, de una release de
@@ -419,7 +419,7 @@ sudo dnf copr enable -y wojnilowicz/ungoogled-chromium
 | Releases de GitHub | OpenCode Desktop (RPM), Pi, rust-anything, `github-mcp-server` (todos con SHA256 verificado) | No |
 | `rpm.desktop-plus.org` | Desktop Plus (repo RPM propio con clave GPG) | No |
 | npm / uv | `rea-agents`, `romdevtools`, `mcp-proxy` | No |
-| `opencode.ai/browse` + `anoma.ly` | CLI `browse` y extensión dev de OpenCode Browse | No |
+| `opencode.ai/browse` + `anoma.ly` | CLI `browse` y extensión dev de OpenCode Browse; la versión se contrasta con [releases de `anomalyco/browse`](https://github.com/anomalyco/browse/releases) y el ZIP dev se verifica con el SHA256 del canal | No |
 | Eliminados a propósito | `firefox` y `falkon` (no se instalan: se quitan con `dnf remove`) | No |
 | Flatpak / Flathub | **Nada**: no se instala ningún Flatpak ni se agrega un remote de Flathub | No |
 
@@ -784,12 +784,16 @@ for mime in x-scheme-handler/http x-scheme-handler/https text/html; do
 done
 ```
 
-Después instala el CLI de **OpenCode Browse**, baja la extensión **dev** (la estable no
-sirve descomprimida porque su `manifest.json` no trae `key`) en
+Después instala el CLI de **OpenCode Browse** y consulta la última release de
+[`anomalyco/browse`](https://github.com/anomalyco/browse/releases) para comparar la versión
+instalada (`browse version`) con el `tag_name` y saber si hay una actualización; el CLI se
+actualiza con `browse update`, que verifica el SHA256 del binario. También baja la extensión
+**dev** (la estable no sirve descomprimida porque su `manifest.json` no trae `key`) en
 `$(xdg-user-dir DOCUMENTS)/OpenCode-Browse-<versión>` (por ejemplo,
-`~/Documentos/OpenCode-Browse-0.3.2.368`),
-verifica que el ID sea `afeafocngkodbmaipcngoamamfmekgfo` y registra `browse` en
-`~/.config/opencode/opencode.json`:
+`~/Documentos/OpenCode-Browse-0.3.2.368`). El manifiesto del canal dev en `anoma.ly` da la
+versión y el SHA256 del ZIP, así que solo se descarga cuando cambió y se verifica antes de
+descomprimirlo; además se comprueba que el ID sea `afeafocngkodbmaipcngoamamfmekgfo`. Por
+último registra `browse` en `~/.config/opencode/opencode.json`:
 
 ```bash
 curl -fsSL https://opencode.ai/browse/install | bash -s -- --no-setup
@@ -805,8 +809,10 @@ Quedan dos pasos manuales porque Chromium exige UI para cargar y parear la exten
    (Detalles → Opciones → Pair with a code). Verificar con
    `~/.local/bin/browse status`: debe mostrar `Extension: connected`.
 
-La extensión dev no se actualiza sola. `run.py update`/`reinstall` la vuelve a bajar; si
-la actualizás a mano, repetí la descarga y pulsá ⟳ en `chrome://extensions`.
+La extensión dev no se actualiza sola en Chromium. Cada ejecución de `run.py` compara su
+versión con el canal dev y baja el ZIP verificado solo si hay una nueva; `run.py --reinstall`
+fuerza la descarga. Después de actualizarla, pulsá ⟳ en `chrome://extensions`. Si la
+actualizás a mano, repetí la descarga y recargá la extensión igual.
 
 En una terminal interactiva, `run.py` se detiene al final y te muestra estos pasos: apretás
 Enter cuando la extensión ya está cargada y el script ejecuta `browse pair` por vos. Los pasos

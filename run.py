@@ -74,7 +74,7 @@ def _preload_stdlib() -> None:
 
 _preload_stdlib()
 
-SCRIPT_VERSION = "3.8.0"
+SCRIPT_VERSION = "3.9.0"
 REPO_URL = "https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL = "https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.py"
 OPENCODE_REPO = "anomalyco/opencode"
@@ -99,8 +99,16 @@ GITHUB_MCP_TOOLSETS = "repos,issues,pull_requests"
 NPM_ALLOW_SCRIPTS = "romdevtools,@kmamal/sdl,native-gles,@scarf/scarf,native-dawn"
 MCP_REA_URL = "http://127.0.0.1:8082/mcp"
 MCP_ROMDEV_URL = "http://127.0.0.1:7331/mcp"
+BROWSE_REPO = "anomalyco/browse"
+BROWSE_RELEASE_API = f"https://api.github.com/repos/{BROWSE_REPO}/releases/latest"
+BROWSE_RELEASE_SERVICE = "https://anoma.ly"
 BROWSE_INSTALL_URL = "https://opencode.ai/browse/install"
-BROWSE_EXTENSION_URL = "https://anoma.ly/release/browse/extension/dev/chromium"
+BROWSE_EXTENSION_URL = (
+    f"{BROWSE_RELEASE_SERVICE}/release/browse/extension/dev/chromium"
+)
+BROWSE_EXTENSION_MANIFEST = (
+    f"{BROWSE_RELEASE_SERVICE}/release/browse/extension/dev.json"
+)
 BROWSE_EXTENSION_ID = "afeafocngkodbmaipcngoamamfmekgfo"
 BROWSE_EXTENSION_NAME = "OpenCode-Browse"
 BROWSE_EXTENSION_STAGING = ".browse-extension.new"
@@ -2835,6 +2843,132 @@ def browse_works(binary: Path) -> bool:
     )
 
 
+def browse_cli_version(binary: Path | None = None) -> str:
+    """Versión instalada del CLI `browse` (vacío si no está instalado)."""
+    binary = binary or browse_binary()
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        return ""
+    result = run([str(binary), "version"], check=False, capture=True)
+    if result.returncode != 0:
+        return ""
+    lines = (result.stdout or "").strip().splitlines()
+    return lines[0].strip() if lines else ""
+
+
+def browse_version_parts(value: str) -> tuple[int, ...] | None:
+    """'v0.3.2-dev.368' y '0.3.2.368' comparan como (0, 3, 2, 368)."""
+    text = value.strip()
+    for channel in ("dev", "beta", "alpha", "rc"):
+        text = text.replace(f"-{channel}.", ".")
+    return version_parts(text)
+
+
+def browse_version_at_least(installed: str, latest: str) -> bool:
+    current = browse_version_parts(installed)
+    candidate = browse_version_parts(latest)
+    if current is None or candidate is None:
+        return False
+    size = max(len(current), len(candidate))
+    return current + (0,) * (size - len(current)) >= candidate + (0,) * (
+        size - len(candidate)
+    )
+
+
+def browse_latest_release() -> dict[str, object] | None:
+    """Última release de GitHub: tag y hashes de la extensión y el paquete npm."""
+    try:
+        data = fetch_json(BROWSE_RELEASE_API)
+    except Exception as exc:  # noqa: BLE001 - red, rate limit, etc.
+        warn(f"Could not resolve the latest browse release: {exc}")
+        return None
+    if not isinstance(data, dict) or not data.get("tag_name"):
+        warn("GitHub did not return a browse release tag")
+        return None
+
+    assets = [asset for asset in data.get("assets", []) if isinstance(asset, dict)]
+    sums: dict[str, str] = {}
+    sums_asset = next(
+        (asset for asset in assets if asset.get("name") == "SHA256SUMS"),
+        None,
+    )
+    if sums_asset and sums_asset.get("browser_download_url"):
+        try:
+            sums_text = fetch_text(str(sums_asset["browser_download_url"]))
+            for line in sums_text.splitlines():
+                fields = line.split()
+                if len(fields) >= 2:
+                    sums[fields[1].removeprefix("*")] = fields[0].strip().lower()
+        except Exception as exc:  # noqa: BLE001
+            warn(f"Could not read browse SHA256SUMS: {exc}")
+
+    def pick(prefixes: tuple[str, ...], suffix: str) -> dict[str, object] | None:
+        for asset in assets:
+            name = str(asset.get("name") or "")
+            if name.endswith(suffix) and name.startswith(prefixes):
+                return asset
+        return None
+
+    def entry(asset: dict[str, object] | None) -> dict[str, str]:
+        if not asset or not asset.get("browser_download_url"):
+            return {}
+        name = str(asset.get("name") or "")
+        sha256 = sums.get(name, "")
+        if not is_sha256(sha256):
+            digest = str(asset.get("digest") or "")
+            if digest.lower().startswith("sha256:"):
+                sha256 = digest.split(":", 1)[1].strip().lower()
+        return {
+            "name": name,
+            "url": str(asset["browser_download_url"]),
+            "sha256": sha256 if is_sha256(sha256) else "",
+        }
+
+    tag = str(data["tag_name"])
+    return {
+        "tag": tag,
+        "version": tag.lstrip("vV"),
+        "extension": entry(
+            pick(("browse-extension-", "opencode-browser-"), ".zip")
+        ),
+        "package": entry(pick(("opencode-browse-",), ".tgz")),
+    }
+
+
+def browse_latest_extension() -> dict[str, str] | None:
+    """Canal dev de la extensión: versión y SHA256 del ZIP que se descomprime."""
+    try:
+        data = fetch_json(BROWSE_EXTENSION_MANIFEST)
+    except Exception as exc:  # noqa: BLE001 - red, rate limit, etc.
+        warn(f"Could not resolve the latest browse extension: {exc}")
+        return None
+    if not isinstance(data, dict):
+        return None
+    release = data.get("release")
+    if not isinstance(release, dict):
+        return None
+    targets = release.get("targets")
+    if not isinstance(targets, dict):
+        return None
+    chromium = targets.get("chromium")
+    if not isinstance(chromium, dict):
+        return None
+
+    url = str(chromium.get("url") or "")
+    version = str(release.get("version") or "")
+    if not url or not version:
+        warn("The browse extension manifest has no version or download URL")
+        return None
+    if url.startswith("/"):
+        url = BROWSE_RELEASE_SERVICE + url
+    sha256 = str(chromium.get("sha256") or "").strip().lower()
+    return {
+        "version": version,
+        "url": url,
+        "sha256": sha256 if is_sha256(sha256) else "",
+        "name": url.rsplit("/", 1)[-1] or "browse-extension-dev.zip",
+    }
+
+
 def documents_directory() -> Path:
     """Devuelve la carpeta de Documentos del usuario (XDG)."""
     if have("xdg-user-dir"):
@@ -2891,6 +3025,15 @@ def browse_extension_id(manifest: dict[str, object]) -> str:
     return "".join(chr(ord("a") + int(digit, 16)) for digit in digest)
 
 
+def browse_extension_version(extension: Path | None) -> str:
+    if extension is None:
+        return ""
+    manifest = read_browse_manifest(extension)
+    if not manifest:
+        return ""
+    return str(manifest.get("version") or "")
+
+
 def find_browse_extension() -> Path | None:
     """Busca la extensión ya extraída en Documentos, eligiendo la versión mayor."""
     documents = documents_directory()
@@ -2915,19 +3058,61 @@ def find_browse_extension() -> Path | None:
 
 
 def ensure_browse_extension() -> Path | None:
-    """Descarga el ZIP dev y lo extrae en Documentos como Nombre-Versión."""
+    """Descarga el ZIP dev verificando versión y SHA256, y lo deja en Documentos."""
     existing = find_browse_extension()
-    if existing and not (UPDATE_MODE or REINSTALL):
-        ok(f"browse extension already unpacked: {existing}")
+    existing_version = browse_extension_version(existing)
+    latest = browse_latest_extension()
+
+    if existing and not REINSTALL:
+        if latest is None:
+            ok(f"browse extension already unpacked: {existing}")
+            return existing
+        if existing_version and browse_version_at_least(
+            existing_version, latest["version"]
+        ):
+            ok(
+                f"browse extension {existing_version} is up to date "
+                f"(latest: {latest['version']})"
+            )
+            return existing
+
+    if (
+        existing
+        and existing_version
+        and latest is not None
+        and not browse_version_at_least(latest["version"], existing_version)
+    ):
+        ok(
+            f"browse extension {existing_version} is newer than the dev "
+            f"channel ({latest['version']}); keeping it"
+        )
         return existing
+
+    if latest is None:
+        latest = {
+            "version": "",
+            "url": BROWSE_EXTENSION_URL,
+            "sha256": "",
+            "name": "browse-extension-dev.zip",
+        }
+        warn(
+            "Could not verify the browse extension SHA256; "
+            "downloading the dev build from its fixed URL"
+        )
 
     documents = documents_directory()
     staging = documents / BROWSE_EXTENSION_STAGING
-    zip_path = CACHE_DIR / "browse-extension-dev.zip"
+    zip_path = CACHE_DIR / str(latest["name"])
+    label = f" {latest['version']}" if latest["version"] else ""
 
-    log("Downloading the OpenCode Browse extension (dev build)")
+    log(f"Downloading the OpenCode Browse extension{label} (dev build)")
     try:
-        download(BROWSE_EXTENSION_URL, zip_path, timeout=120)
+        download(
+            str(latest["url"]),
+            zip_path,
+            timeout=120,
+            expected_sha256=str(latest["sha256"]),
+        )
         documents.mkdir(parents=True, exist_ok=True)
         shutil.rmtree(staging, ignore_errors=True)
         staging.mkdir(parents=True)
@@ -2962,7 +3147,9 @@ def ensure_browse_extension() -> Path | None:
         else:
             extension_root.rename(target)
             shutil.rmtree(staging, ignore_errors=True)
-        ok(f"browse extension unpacked at {target}")
+        version = str(manifest.get("version") or latest["version"] or "dev")
+        verified = " (SHA256 verified)" if latest["sha256"] else ""
+        ok(f"browse extension {version} unpacked at {target}{verified}")
         return target
     except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as exc:
         shutil.rmtree(staging, ignore_errors=True)
@@ -3144,13 +3331,60 @@ def browse_extension_hint() -> Path | None:
     return find_browse_extension()
 
 
+def update_browse_cli(binary: Path, latest: str) -> None:
+    """Actualiza el CLI solo si la release de GitHub es más nueva."""
+    installed = browse_cli_version(binary)
+    if (
+        latest
+        and installed
+        and browse_version_at_least(installed, latest)
+        and not REINSTALL
+    ):
+        ok(f"browse {installed} is up to date (latest: {latest})")
+        return
+    if not latest and not (UPDATE_MODE or REINSTALL):
+        ok(f"browse already installed: {binary} ({installed or 'unknown'})")
+        return
+
+    label = f" {installed}" if installed else ""
+    log(
+        f"Updating browse{label} -> {latest}"
+        if latest
+        else f"Updating browse{label} (latest release not verified)"
+    )
+    result = run([str(binary), "update"], check=False)
+    current = browse_cli_version(binary)
+    if result.returncode != 0:
+        warn(
+            "browse update failed; keeping "
+            f"{current or installed or 'the installed version'}"
+        )
+    elif latest and current and browse_version_at_least(current, latest):
+        ok(f"browse {current} installed (SHA256 verified by browse)")
+    elif current:
+        ok(f"browse updated: {current}")
+    else:
+        warn("browse update finished but the version could not be read")
+
+
 def install_browse() -> Path | None:
-    """Instala la extensión dev, el CLI y el MCP browse de OpenCode."""
+    """Instala/actualiza la extensión dev, el CLI y el MCP browse de OpenCode."""
     if not INSTALL_OPENCODE:
         dim("OpenCode Browse skipped (OpenCode not selected).")
         return None
 
     browser_ok = pkg_installed("ungoogled-chromium")
+    log("Checking the latest browse release on GitHub")
+    release = browse_latest_release()
+    latest = str(release.get("tag") or "") if release else ""
+    if release:
+        for kind in ("extension", "package"):
+            asset = release.get(kind)
+            if isinstance(asset, dict) and asset.get("sha256"):
+                verbose(
+                    f"browse {latest} {asset.get('name')}: "
+                    f"sha256 {asset.get('sha256')}"
+                )
     extension = ensure_browse_extension()
 
     binary = browse_binary()
@@ -3172,11 +3406,20 @@ def install_browse() -> Path | None:
                 "curl -fsSL https://opencode.ai/browse/install | bash"
             )
             return extension
-        ok(f"browse installed: {binary}")
+        installed = browse_cli_version(binary)
+        if (
+            installed
+            and latest
+            and not browse_version_at_least(installed, latest)
+        ):
+            warn(
+                f"browse {installed} was installed, but the latest release "
+                f"is {latest}"
+            )
+        else:
+            ok(f"browse {installed or 'CLI'} installed: {binary}")
     else:
-        ok(f"browse already installed: {binary}")
-        if UPDATE_MODE or REINSTALL:
-            run([str(binary), "update"], check=False)
+        update_browse_cli(binary, latest)
 
     if not opencode_has_server("browse"):
         register_browse_mcp(binary)
