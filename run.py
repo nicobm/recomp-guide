@@ -8,14 +8,17 @@ Repository: https://github.com/nicobm/recomp-guide
 License: MIT
 
 Usage:
-    ./run.py                  # install / repair everything (quiet by default)
-    ./run.py --update         # update every managed package/app without the menu
-    ./run.py --verbose        # show the full installation output
+    ./run.py                  # install / repair (skip current components)
+    ./run.py update           # update every managed component
+    ./run.py reinstall        # reinstall every managed component
+    ./run.py uninstall        # uninstall everything this script installed
     ./run.py --dry-run        # show what would be done
     ./run.py --yes            # do not ask for confirmation
+    ./run.py --verbose        # show the full installation output
     ./run.py --no-services    # do not install the systemd user services
     ./run.py --with-cli       # also install the OpenCode terminal CLI
     ./run.py --no-openclaw    # do not install OpenClaw from Fedora
+    ./run.py --no-rust-anything  # do not install the rust-anything CLI/skill
     ./run.py --uninstall-all  # remove everything this script installed
     ./run.py --uninstall opencode   # remove one component
 """
@@ -80,6 +83,11 @@ PI_ASSETS = {
     "x86_64": "pi-linux-x64.tar.gz",
     "aarch64": "pi-linux-arm64.tar.gz",
 }
+RUST_ANYTHING_REPO = "erkamyaman/rust-anything"
+RUST_ANYTHING_TRIPLES = {
+    "x86_64": "x86_64-unknown-linux-gnu",
+    "aarch64": "aarch64-unknown-linux-gnu",
+}
 GHIDRA_COPR = "davidgf/ghidra"
 GITHUB_MCP_REPO = "github/github-mcp-server"
 GITHUB_MCP_TOOLSETS = "repos,issues,pull_requests"
@@ -100,6 +108,7 @@ CACHE_DIR = HOME / ".cache" / "recomp-guide"
 CONFIG_DIR = HOME / ".config" / "recomp-guide"
 OPENCODE_CONFIG = HOME / ".config" / "opencode" / "opencode.json"
 PI_DIR = HOME / ".local" / "lib" / "pi"
+RUST_ANYTHING_DIR = HOME / ".local" / "lib" / "rust-anything"
 PI_CONFIG_DIR = HOME / ".pi"
 NPM_GLOBAL = HOME / ".npm-global"
 
@@ -107,6 +116,7 @@ NPM_GLOBAL = HOME / ".npm-global"
 UNINSTALL_COMPONENTS = (
     "rea",
     "romdev",
+    "rust-anything",
     "mcp-proxy",
     "github-mcp",
     "opencode",
@@ -125,9 +135,11 @@ CONFIRM_INSTALL = False
 DRY_RUN = False
 VERBOSE = False
 UPDATE_MODE = False
+REINSTALL = False
 OPENCLAW_UNINSTALL_MODE = "all"
 PROGRESS_ACTIVE = False
 _PROGRESS_ERRORS: list[str] = []
+PROGRESS_DEPTH = 0
 INSTALL_SERVICES = True
 UNINSTALL_ALL = False
 UNINSTALL_COMPONENT = ""
@@ -137,6 +149,7 @@ INSTALL_GITHUB = True
 INSTALL_OPENCODE = True
 INSTALL_PI = True
 INSTALL_OPENCLAW = True
+INSTALL_RUST_ANYTHING = True
 # install | update | uninstall | skip
 GITHUB_ACTION = "skip"
 WITH_CLI = False
@@ -278,7 +291,7 @@ def progress(
     label: str, *, verb: str = "Instalando", done: str = "instalado"
 ) -> object:
     """Línea única con spinner en modo silencioso; detalle solo con --verbose."""
-    global PROGRESS_ACTIVE, _PROGRESS_ERRORS
+    global PROGRESS_ACTIVE, _PROGRESS_ERRORS, PROGRESS_DEPTH
 
     if VERBOSE:
         print(f"{C_CYAN}==>{C_RESET} {label}", flush=True)
@@ -289,6 +302,7 @@ def progress(
         # Sin TTY no se puede reemplazar la línea: se imprimen principio y fin.
         print(f"{verb} {label}...", flush=True)
         _PROGRESS_ERRORS = []
+        PROGRESS_DEPTH += 1
         PROGRESS_ACTIVE = True
         failed = False
         try:
@@ -297,7 +311,8 @@ def progress(
             failed = True
             raise
         finally:
-            PROGRESS_ACTIVE = False
+            PROGRESS_DEPTH -= 1
+            PROGRESS_ACTIVE = PROGRESS_DEPTH > 0
             if failed:
                 print(f"✖ {label} falló", flush=True)
             elif _PROGRESS_ERRORS:
@@ -311,6 +326,7 @@ def progress(
     frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
     stop = threading.Event()
     _PROGRESS_ERRORS = []
+    PROGRESS_DEPTH += 1
     PROGRESS_ACTIVE = True
 
     def spin() -> None:
@@ -335,7 +351,8 @@ def progress(
         thread.join(timeout=1)
         sys.stdout.write("\r\033[2K")
         sys.stdout.flush()
-        PROGRESS_ACTIVE = False
+        PROGRESS_DEPTH -= 1
+        PROGRESS_ACTIVE = PROGRESS_DEPTH > 0
         if failed:
             print(f"{C_RED}✖{C_RESET} {label} falló", flush=True)
             for text in _PROGRESS_ERRORS:
@@ -991,6 +1008,7 @@ UNINSTALL_DESCRIPTIONS = {
     "github-mcp": "remove github-mcp-server, its launcher, its MCP entries in all agents and the keyring token",
     "rea": "remove rea-agents and its skill files, recomp-start-mcp, recomp-mcp.service and the REA entry",
     "romdev": "remove romdevtools, romdev-server, recomp-start-romdev, recomp-romdev.service and the romdev entry",
+    "rust-anything": "remove the rust-anything CLI, its MCP entry and its agent skill",
     "mcp-proxy": "remove mcp-proxy and its launcher symlinks",
     "ghidra": "remove ghidra and the davidgf/ghidra COPR repository",
     "desktop-plus": "remove desktop-plus and its RPM repository",
@@ -1035,6 +1053,10 @@ COMPONENT_CONFIG_PATHS = {
     "romdev": (
         HOME / ".config" / "romdev",
         HOME / ".romdev",
+    ),
+    "rust-anything": (
+        HOME / ".config" / "opencode" / "skills" / "rust-anything",
+        RUST_ANYTHING_DIR,
     ),
 }
 
@@ -1158,10 +1180,19 @@ def remove_opencode_servers(names: tuple[str, ...]) -> None:
     mcp = data.get("mcp")
     removed: list[str] = []
     if isinstance(mcp, dict):
-        for name in names:
-            if name in mcp:
-                del mcp[name]
-                removed.append(name)
+        # opencode.json usa mcp.servers.<nombre>; aceptamos también
+        # mcp.<nombre> por compatibilidad con configuraciones viejas.
+        for container in (mcp, mcp.get("servers")):
+            if not isinstance(container, dict):
+                continue
+            for name in names:
+                if name in container:
+                    del container[name]
+                    if name not in removed:
+                        removed.append(name)
+        servers = mcp.get("servers")
+        if isinstance(servers, dict) and not servers:
+            mcp.pop("servers", None)
         if not mcp:
             data.pop("mcp", None)
     if removed:
@@ -1270,6 +1301,20 @@ def uninstall_romdev() -> None:
     remove_file(BIN_DIR / "romdev-server")
     remove_file(BIN_DIR / "recomp-start-romdev")
     remove_opencode_servers(("romdev",))
+
+
+def uninstall_rust_anything() -> None:
+    kill_component_processes(("rust-anything",))
+    binary = rust_anything_binary()
+    if binary.is_file() or binary.is_symlink():
+        # rust-anything sabe borrar su entrada MCP y su skill de cada agente.
+        run([str(binary), "setup", "--remove"], check=False)
+    # Limpia una instalación vieja vía npm, si existe.
+    if (NPM_GLOBAL / "lib" / "node_modules" / "rust-anything").is_dir():
+        npm_uninstall(("rust-anything",))
+    remove_file(BIN_DIR / "rust-anything")
+    remove_tree(RUST_ANYTHING_DIR)
+    remove_opencode_servers(("rust-anything",))
 
 
 def uninstall_mcp_proxy() -> None:
@@ -1411,6 +1456,7 @@ def uninstall_component(name: str) -> None:
         "github-mcp": uninstall_github_mcp,
         "rea": uninstall_rea,
         "romdev": uninstall_romdev,
+        "rust-anything": uninstall_rust_anything,
         "mcp-proxy": uninstall_mcp_proxy,
         "ghidra": uninstall_ghidra,
         "desktop-plus": uninstall_desktop_plus,
@@ -1720,6 +1766,8 @@ def main():
     print("  pi:           %s" % version(str(HOME / ".local/bin/pi"), "--version"))
     print("  rea:          %s" % version(str(HOME / ".npm-global/bin/rea"), "--version"))
     print("  mcp-proxy:    %s" % version(str(HOME / ".local/bin/mcp-proxy"), "--version"))
+    rust_anything_version = version(str(HOME / ".local/bin/rust-anything"), "--version")
+    print("  rust-anything: %s" % rust_anything_version.removeprefix("rust-anything ").strip())
     romdev = HOME / ".local/bin/romdev-server"
     print("  romdev:       %s" % ("ready" if os.access(romdev, os.X_OK) else "missing"))
     openclaw = shutil.which("openclaw")
@@ -2078,7 +2126,9 @@ def setup_github_mcp() -> None:
     binary = BIN_DIR / "github-mcp-server"
 
     # Esta decisión es del usuario: no activamos el MCP "porque sí".
-    if UPDATE_MODE:
+    if REINSTALL:
+        GITHUB_ACTION = "update" if binary.is_file() else "install"
+    elif UPDATE_MODE:
         GITHUB_ACTION = "update" if binary.is_file() else "install"
     elif ASSUME_YES:
         GITHUB_ACTION = "install"
@@ -2302,6 +2352,10 @@ def install_mcp_proxy() -> None:
     tools = run(["uv", "tool", "list"], check=False, capture=True).stdout or ""
     installed = any(line.startswith("mcp-proxy") for line in tools.splitlines())
 
+    if installed and mcp_proxy_works() and not (UPDATE_MODE or REINSTALL):
+        ok("mcp-proxy ready; skipping upgrade")
+        return
+
     if installed:
         if run(["uv", "tool", "upgrade", "mcp-proxy"], check=False).returncode != 0:
             warn("mcp-proxy upgrade failed; keeping the existing installation")
@@ -2319,6 +2373,201 @@ def install_mcp_proxy() -> None:
     else:
         warn(f"{BIN_DIR / 'mcp-proxy'} does not run; REA will not start")
         warn("  Repair: uv tool uninstall mcp-proxy && uv tool install mcp-proxy")
+
+
+def rust_anything_binary() -> Path:
+    return BIN_DIR / "rust-anything"
+
+
+def installed_rust_anything_version() -> str:
+    binary = rust_anything_binary()
+    if not binary.is_file():
+        return ""
+    result = run([str(binary), "--version"], check=False, capture=True)
+    if result.returncode != 0:
+        return ""
+    output = (result.stdout or "").strip().splitlines()
+    return output[0].split()[-1] if output else ""
+
+
+def rust_anything_latest_release() -> dict[str, str] | None:
+    """Última release de rust-anything: tarball Linux y su SHA256 verificable."""
+    triple = RUST_ANYTHING_TRIPLES.get(ARCH)
+    if not triple:
+        warn(f"rust-anything: unsupported architecture {ARCH}; skipping")
+        return None
+
+    try:
+        data = fetch_json(
+            f"https://api.github.com/repos/{RUST_ANYTHING_REPO}/releases/latest"
+        )
+    except Exception as exc:  # noqa: BLE001 - red, rate limit, etc.
+        warn(f"Could not resolve the latest rust-anything release: {exc}")
+        return None
+    if not isinstance(data, dict) or "assets" not in data:
+        warn("GitHub did not return rust-anything release assets")
+        return None
+
+    assets = [asset for asset in data["assets"] if isinstance(asset, dict)]
+    asset = next(
+        (
+            item
+            for item in assets
+            if isinstance(item.get("name"), str)
+            and item["name"].startswith("rust-anything-")
+            and item["name"].endswith(f"-{triple}.tar.gz")
+        ),
+        None,
+    )
+    if not asset or not asset.get("browser_download_url"):
+        warn(f"No rust-anything tarball for {triple} in the latest release")
+        return None
+
+    asset_name = str(asset["name"])
+    sha256 = ""
+    sums = next((item for item in assets if item.get("name") == "SHA256SUMS"), None)
+    if sums and sums.get("browser_download_url"):
+        try:
+            for line in fetch_text(sums["browser_download_url"]).splitlines():
+                fields = line.split()
+                if len(fields) >= 2 and fields[1].removeprefix("*") == asset_name:
+                    sha256 = fields[0].strip().lower()
+                    break
+        except Exception as exc:  # noqa: BLE001
+            warn(f"Could not read rust-anything SHA256SUMS: {exc}")
+    if not is_sha256(sha256):
+        digest = str(asset.get("digest", ""))
+        if digest.lower().startswith("sha256:"):
+            sha256 = digest.split(":", 1)[1].strip().lower()
+    if not is_sha256(sha256):
+        warn(f"No trustworthy SHA256 for {asset_name}; refusing an unverified install")
+        return None
+
+    return {
+        "tag": str(data.get("tag_name", "")),
+        "asset": asset_name,
+        "url": str(asset["browser_download_url"]),
+        "sha256": sha256,
+    }
+
+
+def install_rust_anything() -> None:
+    """Instala rust-anything desde GitHub, verificando SHA256, y lo registra."""
+    log("Checking the latest rust-anything release on GitHub")
+    installed = installed_rust_anything_version()
+    release = rust_anything_latest_release()
+    if release is None:
+        if installed:
+            warn(
+                f"Keeping installed rust-anything {installed}: release not verified"
+            )
+        else:
+            warn("rust-anything was not installed: release not verified")
+        return
+
+    tag = release["tag"]
+    if installed and not REINSTALL and version_at_least(installed, tag):
+        ok(f"rust-anything {installed} is up to date (latest: {tag})")
+    else:
+        if installed:
+            log(
+                f"Reinstalling rust-anything {installed}"
+                if REINSTALL
+                else f"Updating rust-anything {installed} -> {tag}"
+            )
+        else:
+            log(f"Installing rust-anything {tag}")
+
+        with tempfile.TemporaryDirectory(prefix="recomp-rust-anything-") as tmp_name:
+            tmp = Path(tmp_name)
+            tarball = tmp / release["asset"]
+            try:
+                download(
+                    release["url"],
+                    tarball,
+                    timeout=300,
+                    expected_sha256=release["sha256"],
+                )
+            except Exception as exc:  # noqa: BLE001
+                err(f"rust-anything download failed: {exc}")
+                warn("Nothing was installed; keeping the previous version")
+                return
+
+            extract_dir = tmp / "extract"
+            try:
+                with tarfile.open(tarball, "r:gz") as archive:
+                    try:
+                        archive.extractall(extract_dir, filter="data")
+                    except TypeError:  # Python < 3.12
+                        archive.extractall(extract_dir)
+            except (OSError, tarfile.TarError) as exc:
+                warn(f"Could not extract rust-anything: {exc}")
+                return
+
+            source = next(
+                (
+                    path
+                    for path in extract_dir.rglob("rust-anything")
+                    if path.is_file()
+                ),
+                None,
+            )
+            if source is None:
+                warn("rust-anything tarball has no binary; nothing was installed")
+                return
+
+            kill_component_processes(("rust-anything",))
+            staging = RUST_ANYTHING_DIR.with_name("rust-anything.new")
+            remove_tree(staging)
+            try:
+                RUST_ANYTHING_DIR.parent.mkdir(parents=True, exist_ok=True)
+                staging.mkdir(parents=True)
+                shutil.copy2(source, staging / "rust-anything")
+                os.chmod(staging / "rust-anything", 0o755)
+                for extra in ("LICENSE-MIT", "LICENSE-APACHE", "README.md"):
+                    candidate = source.parent / extra
+                    if candidate.is_file():
+                        shutil.copy2(candidate, staging / extra)
+                remove_tree(RUST_ANYTHING_DIR)
+                staging.rename(RUST_ANYTHING_DIR)
+                BIN_DIR.mkdir(parents=True, exist_ok=True)
+                remove_file(BIN_DIR / "rust-anything")
+                (BIN_DIR / "rust-anything").symlink_to(
+                    RUST_ANYTHING_DIR / "rust-anything"
+                )
+            except OSError as exc:
+                warn(f"Could not install rust-anything: {exc}")
+                return
+
+        ok(f"rust-anything {tag} installed (SHA256 verified)")
+
+    # Limpia la instalación vieja vía npm, si existe.
+    npm_package = NPM_GLOBAL / "lib" / "node_modules" / "rust-anything"
+    if npm_package.is_dir():
+        npm_uninstall(("rust-anything",))
+
+    # Registra el servidor MCP y el skill en OpenCode, que es el agente que
+    # administra este instalador. Otros agentes se pueden sumar después con
+    # `rust-anything setup` (Claude Code, Codex, Cursor, Gemini CLI).
+    if not INSTALL_OPENCODE:
+        dim("rust-anything: MCP/skill registration skipped (OpenCode not selected)")
+        return
+    if (
+        run(
+            [str(rust_anything_binary()), "setup", "--agent", "opencode"],
+            check=False,
+        ).returncode
+        != 0
+    ):
+        warn("rust-anything setup failed; run: rust-anything setup")
+    else:
+        ok("rust-anything MCP server and skill registered")
+
+    if not have("cargo"):
+        dim(
+            "rust-anything: install a Rust toolchain (rustup or "
+            "dnf install rust cargo) before porting code"
+        )
 
 
 def node_ok(binary: str) -> bool:
@@ -2348,7 +2597,8 @@ def install_desktop_plus() -> None:
         ok("Desktop Plus already installed")
         if not Path("/etc/yum.repos.d/desktop-plus.repo").is_file():
             dim("Desktop Plus repository is not configured; upgrade may be skipped")
-        dnf_upgrade(["desktop-plus"])
+        if UPDATE_MODE or REINSTALL:
+            dnf_upgrade(["desktop-plus"])
         return
 
     repo_file = Path("/etc/yum.repos.d/desktop-plus.repo")
@@ -2533,7 +2783,7 @@ def install_opencode_desktop() -> None:
         return
 
     tag = release["tag"]
-    if installed and version_at_least(installed, tag):
+    if installed and not REINSTALL and version_at_least(installed, tag):
         ok(f"OpenCode {installed} is up to date (latest: {tag})")
         return
 
@@ -2541,7 +2791,11 @@ def install_opencode_desktop() -> None:
         if not confirm_opencode_update(installed, tag):
             dim(f"OpenCode update to {tag} skipped")
             return
-        log(f"Updating OpenCode {installed} -> {tag}")
+        log(
+            f"Reinstalling OpenCode {installed}"
+            if REINSTALL
+            else f"Updating OpenCode {installed} -> {tag}"
+        )
     else:
         log(f"Installing OpenCode {tag}")
 
@@ -2680,14 +2934,18 @@ def install_pi() -> None:
         return
 
     tag = release["tag"]
-    if installed and version_at_least(installed, tag):
+    if installed and not REINSTALL and version_at_least(installed, tag):
         ok(f"Pi {installed} is up to date (latest: {tag})")
         return
     if installed:
         if not confirm_pi_update(installed, tag):
             dim(f"Pi update to {tag} skipped")
             return
-        log(f"Updating Pi {installed} -> {tag}")
+        log(
+            f"Reinstalling Pi {installed}"
+            if REINSTALL
+            else f"Updating Pi {installed} -> {tag}"
+        )
     else:
         log(f"Installing Pi {tag}")
 
@@ -2794,8 +3052,42 @@ def write_openclaw_mcp_config() -> None:
             ("mcp.servers.github.args", "[]"),
         )
 
-    failed = False
+    # `openclaw config set` arranca Node cada vez (~1.5 s por llamada). Si los
+    # valores ya están, no lo invocamos: en una segunda corrida no cuesta nada.
+    config_path = HOME / ".openclaw" / "openclaw.json"
+    try:
+        data = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+
+    def current_value(dotted: str) -> object:
+        value: object = data
+        for part in dotted.split("."):
+            if not isinstance(value, dict) or part not in value:
+                return None
+            value = value[part]
+        return value
+
+    pending: list[tuple[str, str]] = []
     for key, value in settings:
+        existing = current_value(key)
+        if key.endswith(".args"):
+            try:
+                expected: object = json.loads(value)
+            except ValueError:
+                expected = value
+            if existing == expected:
+                continue
+        elif str(existing) == value:
+            continue
+        pending.append((key, value))
+
+    if not pending:
+        ok("OpenClaw MCP config already up to date")
+        return
+
+    failed = False
+    for key, value in pending:
         result = run(
             ["openclaw", "config", "set", key, value],
             check=False,
@@ -2819,7 +3111,8 @@ def install_openclaw() -> None:
     log("Installing OpenClaw from Fedora repositories")
     if have("openclaw"):
         ok("OpenClaw already installed")
-        dnf_upgrade(["openclaw"])
+        if UPDATE_MODE or REINSTALL:
+            dnf_upgrade(["openclaw"])
         return
     if not pkg_available("openclaw"):
         warn("OpenClaw is not available in the enabled Fedora repositories")
@@ -2843,6 +3136,15 @@ def activate_openclaw_control_ui() -> None:
         return
 
     with progress("Control UI de OpenClaw", verb="Preparando", done="lista"):
+        status = run(
+            ["openclaw", "gateway", "status"],
+            check=False,
+            capture=True,
+        )
+        output = ((status.stdout or "") + (status.stderr or "")).strip()
+        if "Runtime: running" in output and "Connectivity probe: ok" in output:
+            ok("OpenClaw Control UI already running: http://127.0.0.1:18789/")
+            return
         configured = run(
             ["openclaw", "config", "set", "gateway.mode", "local"],
             check=False,
@@ -2891,10 +3193,7 @@ def install_workstation() -> None:
     global GHIDRA_DIR
 
     with progress("paquetes base"):
-        log("Refreshing Fedora metadata")
-        run(["dnf", "check-update", "--refresh", "-y"], sudo=True, check=False)
-
-        log("Installing base packages")
+        log("Checking base packages")
         base_packages = [
             "dnf-plugins-core",
             "git",
@@ -2909,17 +3208,24 @@ def install_workstation() -> None:
             "zenity",
             "pinentry-gnome3",
         ]
-        # Los paquetes GL cambiaron de nombre entre releases de Fedora. Probamos
-        # primero el nombre histórico y después el proveedor actual (libglvnd).
-        egl_package = first_available_package("mesa-libEGL", "libglvnd-egl")
-        gles_package = first_available_package("mesa-libGLES", "libglvnd-gles")
-        for package in (egl_package, gles_package):
-            if package:
-                base_packages.append(package)
+        # Solo resolvemos un proveedor GL si falta: en una segunda corrida no
+        # consultamos repositorios ni descargamos metadatos.
+        if not (pkg_installed("mesa-libEGL") or pkg_installed("libglvnd-egl")):
+            egl_package = first_available_package("mesa-libEGL", "libglvnd-egl")
+            if egl_package:
+                base_packages.append(egl_package)
             else:
-                warn("No EGL/GLES provider found; OpenCode may not render correctly")
+                warn("No EGL provider found; OpenCode may not render correctly")
+        if not (pkg_installed("mesa-libGLES") or pkg_installed("libglvnd-gles")):
+            gles_package = first_available_package("mesa-libGLES", "libglvnd-gles")
+            if gles_package:
+                base_packages.append(gles_package)
+            else:
+                warn("No GLES provider found; OpenCode may not render correctly")
         if have("node") and have("npm"):
             dim("Node.js and npm are already installed; skipping dnf Node packages")
+        elif pkg_installed("nodejs22") and pkg_installed("nodejs22-npm"):
+            dim("nodejs22 is already installed; skipping dnf Node packages")
         elif pkg_available("nodejs22") and pkg_available("nodejs22-npm"):
             # En Fedora reciente el metapaquete `nodejs` puede chocar con
             # nodejs22-bin, que ya provee los symlinks node/npm sin versión.
@@ -2927,29 +3233,48 @@ def install_workstation() -> None:
         else:
             base_packages.extend(["nodejs", "npm"])
 
-        # Un paquete renombrado o ausente en la release de turno no debe abortar
-        # toda la instalación: se omite con un aviso y se sigue.
-        available: list[str] = []
-        unavailable: list[str] = []
-        for package in base_packages:
-            (available if pkg_available(package) else unavailable).append(package)
-        if unavailable:
-            warn(
-                "Not available in this Fedora release, skipping: "
-                + ", ".join(unavailable)
-            )
-        if available:
-            run(
-                [
-                    "dnf",
-                    "install",
-                    "-y",
-                    "--setopt=install_weak_deps=False",
-                    *available,
-                ],
-                sudo=True,
-            )
-            dnf_upgrade(available)
+        # Por defecto solo instalamos lo que falta; --update/--reinstall sí
+        # refrescan metadatos y actualizan. Una segunda corrida no toca dnf.
+        force = UPDATE_MODE or REINSTALL
+        candidates = (
+            base_packages
+            if force
+            else [package for package in base_packages if not pkg_installed(package)]
+        )
+        if not candidates:
+            dim("Base packages already installed; skipping dnf")
+        else:
+            if force:
+                log("Refreshing Fedora metadata")
+                run(
+                    ["dnf", "check-update", "--refresh", "-y"],
+                    sudo=True,
+                    check=False,
+                )
+            # Un paquete renombrado o ausente en la release de turno no debe
+            # abortar toda la instalación: se omite con un aviso y se sigue.
+            available: list[str] = []
+            unavailable: list[str] = []
+            for package in candidates:
+                (available if pkg_available(package) else unavailable).append(package)
+            if unavailable:
+                warn(
+                    "Not available in this Fedora release, skipping: "
+                    + ", ".join(unavailable)
+                )
+            if available:
+                run(
+                    [
+                        "dnf",
+                        "install",
+                        "-y",
+                        "--setopt=install_weak_deps=False",
+                        *available,
+                    ],
+                    sudo=True,
+                )
+                if force:
+                    dnf_upgrade(available)
 
         # Si zenity/pinentry se acaban de instalar, desde acá sudo ya usa el diálogo.
         configure_sudo_gui()
@@ -2962,64 +3287,77 @@ def install_workstation() -> None:
         install_pi()
 
     with progress("JDK"):
-        log("Selecting a JDK")
-        java_pkg = ""
-        for candidate in (
-            "java-25-openjdk-devel",
-            "java-21-openjdk-devel",
-            "java-latest-openjdk-devel",
-        ):
-            if pkg_available(candidate):
-                java_pkg = candidate
-                break
-        if java_pkg:
-            run(
-                [
-                    "dnf",
-                    "install",
-                    "-y",
-                    "--setopt=install_weak_deps=False",
-                    java_pkg,
-                ],
-                sudo=True,
-            )
-            ok(f"JDK installed: {java_pkg}")
-            dnf_upgrade([java_pkg])
+        if have("javac") and not (UPDATE_MODE or REINSTALL):
+            ok("JDK already installed; skipping")
         else:
-            warn("No JDK package found. Ghidra needs Java 21+.")
+            log("Selecting a JDK")
+            java_pkg = ""
+            for candidate in (
+                "java-25-openjdk-devel",
+                "java-21-openjdk-devel",
+                "java-latest-openjdk-devel",
+            ):
+                if pkg_available(candidate):
+                    java_pkg = candidate
+                    break
+            if java_pkg:
+                run(
+                    [
+                        "dnf",
+                        "install",
+                        "-y",
+                        "--setopt=install_weak_deps=False",
+                        java_pkg,
+                    ],
+                    sudo=True,
+                )
+                ok(f"JDK installed: {java_pkg}")
+                if UPDATE_MODE or REINSTALL:
+                    dnf_upgrade([java_pkg])
+            else:
+                warn("No JDK package found. Ghidra needs Java 21+.")
 
     with progress("Node 24"):
-        log("Installing Node.js 24 packages when available")
-        if pkg_available("nodejs24"):
-            run(
-                [
-                    "dnf",
-                    "install",
-                    "-y",
-                    "--setopt=install_weak_deps=False",
-                    "nodejs24",
-                    "nodejs24-npm",
-                ],
-                sudo=True,
-            )
-            dnf_upgrade(["nodejs24", "nodejs24-npm"])
+        if (
+            pkg_installed("nodejs24")
+            and node_ok("/usr/bin/node-24")
+            and not (UPDATE_MODE or REINSTALL)
+        ):
+            ok("Node 24 already installed; skipping")
         else:
-            warn(
-                "nodejs24 is not available in this Fedora release; "
-                "romdevtools needs Node 24."
-            )
+            log("Installing Node.js 24 packages when available")
+            if pkg_available("nodejs24"):
+                run(
+                    [
+                        "dnf",
+                        "install",
+                        "-y",
+                        "--setopt=install_weak_deps=False",
+                        "nodejs24",
+                        "nodejs24-npm",
+                    ],
+                    sudo=True,
+                )
+                if UPDATE_MODE or REINSTALL:
+                    dnf_upgrade(["nodejs24", "nodejs24-npm"])
+            else:
+                warn(
+                    "nodejs24 is not available in this Fedora release; "
+                    "romdevtools needs Node 24."
+                )
 
     with progress("Ghidra"):
         log(f"Installing Ghidra from COPR {GHIDRA_COPR}")
         if pkg_installed("ghidra"):
             ok("Ghidra is already installed")
-            if not pkg_available("ghidra"):
-                run(
-                    ["dnf", "copr", "enable", "-y", GHIDRA_COPR],
-                    sudo=True,
-                    check=False,
-                )
-            dnf_upgrade(["ghidra"])
+            if UPDATE_MODE or REINSTALL:
+                if not pkg_available("ghidra"):
+                    run(
+                        ["dnf", "copr", "enable", "-y", GHIDRA_COPR],
+                        sudo=True,
+                        check=False,
+                    )
+                dnf_upgrade(["ghidra"])
         elif (
             Path("/usr/lib64/ghidra/support/analyzeHeadless").is_file()
             or have("ghidra-analyzeHeadless")
@@ -3086,19 +3424,29 @@ def install_workstation() -> None:
     with progress("mcp-proxy"):
         install_mcp_proxy()
 
-    with progress("REA"):
-        log("Installing REA")
-        run(["npm", "config", "set", "prefix", str(NPM_GLOBAL)], check=False)
-        if (
-            run(
-                ["npm", "install", "--global", "rea-agents"],
-                check=False,
-            ).returncode
-            != 0
-        ):
-            warn("npm install rea-agents failed; keeping the existing installation")
-
     rea_bin = NPM_GLOBAL / "bin" / "rea"
+    rea_package = NPM_GLOBAL / "lib" / "node_modules" / "rea-agents"
+    with progress("REA"):
+        if (
+            rea_bin.is_file()
+            and rea_package.is_dir()
+            and not (UPDATE_MODE or REINSTALL)
+        ):
+            ok("REA already installed; skipping npm")
+        else:
+            log("Installing REA")
+            run(["npm", "config", "set", "prefix", str(NPM_GLOBAL)], check=False)
+            if (
+                run(
+                    ["npm", "install", "--global", "rea-agents"],
+                    check=False,
+                ).returncode
+                != 0
+            ):
+                warn(
+                    "npm install rea-agents failed; keeping the existing installation"
+                )
+
     if rea_bin.is_file() and INSTALL_OPENCODE:
         with progress("REA skill"):
             log("Installing the REA agent skill")
@@ -3118,6 +3466,7 @@ def install_workstation() -> None:
 
     with progress("romdev"):
         log("Installing romdevtools")
+        romdev_package = NPM_GLOBAL / "lib" / "node_modules" / "romdevtools"
         node24 = ""
         if have("npm-24"):
             node24 = "/usr/bin/node-24"
@@ -3148,7 +3497,9 @@ def install_workstation() -> None:
                     ["npm-24", "config", "set", "prefix", str(NPM_GLOBAL)],
                     check=False,
                 )
-                if (
+                if romdev_package.is_dir() and not (UPDATE_MODE or REINSTALL):
+                    ok("romdevtools already installed; skipping npm")
+                elif (
                     run(
                         ["npm-24", "install", "--global", "romdevtools"],
                         check=False,
@@ -3161,7 +3512,9 @@ def install_workstation() -> None:
         elif have("node") and node_major("node") >= 24:
             npm_allow_scripts("npm")
             run(["npm", "config", "set", "prefix", str(NPM_GLOBAL)], check=False)
-            if (
+            if romdev_package.is_dir() and not (UPDATE_MODE or REINSTALL):
+                ok("romdevtools already installed; skipping npm")
+            elif (
                 run(
                     ["npm", "install", "--global", "romdevtools"], check=False
                 ).returncode
@@ -3188,6 +3541,12 @@ def install_workstation() -> None:
             warn("romdev-server launcher not created: romdevtools is missing")
 
     setup_github_mcp()
+
+    if INSTALL_RUST_ANYTHING:
+        with progress("rust-anything"):
+            install_rust_anything()
+    else:
+        dim("rust-anything skipped (--no-rust-anything or deselected).")
 
     with progress("configuración y verificación", verb="Preparando", done="lista"):
         if INSTALL_OPENCODE:
@@ -3256,6 +3615,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
+        "command",
+        nargs="?",
+        default="install",
+        choices=("install", "update", "reinstall", "uninstall"),
+        help=(
+            "what to do: install (default), update, reinstall or uninstall"
+        ),
+    )
+    parser.add_argument(
+        "target",
+        nargs="?",
+        default=None,
+        help=(
+            "component for the uninstall command (omit for everything)"
+        ),
+    )
+    parser.add_argument(
         "-y", "--yes", action="store_true", help="skip confirmations"
     )
     parser.add_argument(
@@ -3271,6 +3647,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "-update",
         action="store_true",
         help="update all managed components without the interactive app menu",
+    )
+    parser.add_argument(
+        "--reinstall",
+        "-reinstall",
+        action="store_true",
+        help="reinstall/overwrite every managed component even if it is current",
     )
     parser.add_argument(
         "-v",
@@ -3334,15 +3716,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="do not install OpenClaw from Fedora",
     )
     parser.add_argument(
+        "--no-rust-anything",
+        action="store_true",
+        help="do not install the rust-anything CLI and its MCP/skill",
+    )
+    parser.add_argument(
         "--version", action="version", version=f"recomp-guide {SCRIPT_VERSION}"
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.target and args.command != "uninstall":
+        parser.error("only the uninstall command accepts a component")
+    return args
 
 
 APP_CHOICES = {
     "opencode": "OpenCode Desktop (GUI agent)",
     "pi": "Pi coding agent (CLI)",
     "openclaw": "OpenClaw personal assistant",
+    "rust-anything": "Rust migration harness (MCP + skill)",
 }
 
 
@@ -3353,6 +3744,7 @@ def selected_apps() -> list[str]:
             ("opencode", INSTALL_OPENCODE),
             ("pi", INSTALL_PI),
             ("openclaw", INSTALL_OPENCLAW),
+            ("rust-anything", INSTALL_RUST_ANYTHING),
         )
         if enabled
     ]
@@ -3360,7 +3752,7 @@ def selected_apps() -> list[str]:
 
 def choose_apps() -> None:
     """En una sesión interactiva, pregunta qué agentes quiere instalar."""
-    global INSTALL_OPENCODE, INSTALL_PI, INSTALL_OPENCLAW
+    global INSTALL_OPENCODE, INSTALL_PI, INSTALL_OPENCLAW, INSTALL_RUST_ANYTHING
 
     if ASSUME_YES or not sys.stdin.isatty():
         return
@@ -3368,8 +3760,8 @@ def choose_apps() -> None:
     print()
     print_bold("Select the agents/apps to install")
     for number, (name, description) in enumerate(APP_CHOICES.items(), 1):
-        print(f"  {number}) {name:<10} {description}")
-    print('  Enter or "all" = all three; "none" = none.')
+        print(f"  {number}) {name:<14} {description}")
+    print('  Enter or "all" = all four; "none" = none.')
     print('  You can also type numbers or names, e.g. "1,3" or "pi openclaw".')
 
     chosen: set[str] | None = None
@@ -3408,12 +3800,13 @@ def choose_apps() -> None:
         break
 
     if chosen is None:
-        warn("Could not read the selection; installing all three")
+        warn("Could not read the selection; installing everything")
         chosen = set(APP_CHOICES)
 
     INSTALL_OPENCODE = "opencode" in chosen
     INSTALL_PI = "pi" in chosen
     INSTALL_OPENCLAW = "openclaw" in chosen
+    INSTALL_RUST_ANYTHING = "rust-anything" in chosen
     dim("Selected: " + (", ".join(selected_apps()) or "none"))
 
 
@@ -3423,6 +3816,8 @@ def say_common(os_release: dict[str, str]) -> None:
     print(f"  Edition:   {C_GREEN}workstation{C_RESET}")
     if UPDATE_MODE:
         print(f"  Mode:      {C_GREEN}update{C_RESET}")
+    if REINSTALL:
+        print(f"  Mode:      {C_GREEN}reinstall{C_RESET}")
     print(
         f"  Fedora:    {os_release.get('VERSION_ID', 'unknown')} "
         f"({os_release.get('PRETTY_NAME', 'Fedora')})"
@@ -3435,6 +3830,14 @@ def say_common(os_release: dict[str, str]) -> None:
 def dry_run_plan() -> None:
     print("Plan for Fedora Workstation:")
     print("  Apps: " + (", ".join(selected_apps()) or "none"))
+    if UPDATE_MODE or REINSTALL:
+        mode_label = "update" if UPDATE_MODE else "reinstall"
+        print(f"  All managed components are processed (mode: {mode_label}).")
+    else:
+        print(
+            "  Components already installed and current are skipped; "
+            "use --reinstall to force."
+        )
     print(
         "  1. Install dnf-plugins-core, git, curl, tar, unzip, procps-ng, "
         "python3, uv,\n     libsecret, gnome-keyring, zenity, "
@@ -3471,9 +3874,18 @@ def dry_run_plan() -> None:
         + ("+ the REA skill " if INSTALL_OPENCODE else "(skill skipped) ")
         + "and romdevtools (npm-24)."
     )
-    print("  8. Create ~/.local/bin/romdev-server.")
     print(
-        "  9. "
+        "  8. "
+        + (
+            "Install rust-anything from its latest GitHub release "
+            "(SHA256 verified) and register its MCP server and skill in OpenCode."
+            if INSTALL_RUST_ANYTHING
+            else "Skip rust-anything (--no-rust-anything or deselected)."
+        )
+    )
+    print("  9. Create ~/.local/bin/romdev-server.")
+    print(
+        " 10. "
         + (
             "Ask install/update/uninstall/skip for the GitHub MCP server "
             "(--yes installs, --no-github skips)."
@@ -3482,7 +3894,7 @@ def dry_run_plan() -> None:
         )
     )
     print(
-        " 10. "
+        " 11. "
         + (
             "Write ~/.config/opencode/opencode.json."
             if INSTALL_OPENCODE
@@ -3490,21 +3902,21 @@ def dry_run_plan() -> None:
         )
     )
     print(
-        " 11. Create ~/.local/bin/recomp-start-mcp, recomp-start-romdev, "
+        " 12. Create ~/.local/bin/recomp-start-mcp, recomp-start-romdev, "
         "recomp-start-github and recomp-doctor."
     )
     print(
-        " 12. "
+        " 13. "
         + (
             "Install and start the systemd user services."
             if INSTALL_SERVICES
             else "Skip the systemd user services (--no-services)."
         )
     )
-    print(" 13. Smoke-test both MCP endpoints.")
-    print(" 14. Install Desktop Plus from rpm.desktop-plus.org.")
+    print(" 14. Smoke-test both MCP endpoints.")
+    print(" 15. Install Desktop Plus from rpm.desktop-plus.org.")
     print(
-        " 15. "
+        " 16. "
         + (
             f"Check the latest Pi release on GitHub ({PI_REPO}), verify its "
             "SHA256SUMS and install/update ~/.local/bin/pi."
@@ -3513,7 +3925,7 @@ def dry_run_plan() -> None:
         )
     )
     print(
-        " 16. "
+        " 17. "
         + (
             "Install OpenClaw from the Fedora repositories (dnf install openclaw), "
             "register rea, romdev and github, and start its Control UI gateway."
@@ -3526,29 +3938,36 @@ def dry_run_plan() -> None:
 def main(argv: list[str] | None = None) -> int:
     global ASSUME_YES, CONFIRM_INSTALL, DRY_RUN, INSTALL_SERVICES
     global UNINSTALL_ALL, UNINSTALL_COMPONENT, UNINSTALL_SERVICES, VERBOSE, UPDATE_MODE
+    global REINSTALL
     global _TEE
     global TOKEN_RESET, INSTALL_GITHUB, WITH_CLI, ARCH, LOG_FILE
-    global INSTALL_OPENCODE, INSTALL_PI, INSTALL_OPENCLAW
+    global INSTALL_OPENCODE, INSTALL_PI, INSTALL_OPENCLAW, INSTALL_RUST_ANYTHING
 
     if sys.version_info < (3, 10):
         print("recomp-guide requires Python 3.10 or newer.", file=sys.stderr)
         return 1
 
     args = parse_args(argv)
+    command = args.command
     ASSUME_YES = args.yes
     CONFIRM_INSTALL = args.confirm
     DRY_RUN = args.dry_run
     VERBOSE = args.verbose
-    UPDATE_MODE = args.update
+    UPDATE_MODE = args.update or command == "update"
+    REINSTALL = args.reinstall or command == "reinstall"
     INSTALL_SERVICES = not args.no_services
-    UNINSTALL_ALL = args.uninstall_all
-    UNINSTALL_COMPONENT = args.uninstall or ""
+    UNINSTALL_ALL = args.uninstall_all or command == "uninstall"
+    UNINSTALL_COMPONENT = args.target or args.uninstall or ""
+    if args.target == "all":
+        UNINSTALL_ALL = True
+        UNINSTALL_COMPONENT = ""
     UNINSTALL_SERVICES = args.uninstall_services
     TOKEN_RESET = args.token_reset
     INSTALL_GITHUB = not args.no_github
     INSTALL_OPENCODE = not args.no_opencode
     INSTALL_PI = not args.no_pi
     INSTALL_OPENCLAW = not args.no_openclaw
+    INSTALL_RUST_ANYTHING = not args.no_rust_anything
     WITH_CLI = args.with_cli
 
     # ------------------------------------------------------------------
@@ -3622,7 +4041,7 @@ def _main(os_release: dict[str, str]) -> int:
         return 0
 
     if UNINSTALL_ALL or UNINSTALL_COMPONENT:
-        component = "all" if UNINSTALL_ALL else UNINSTALL_COMPONENT
+        component = UNINSTALL_COMPONENT or "all"
         if component == "romdevtools":
             component = "romdev"
         if DRY_RUN:
@@ -3662,8 +4081,9 @@ def _main(os_release: dict[str, str]) -> int:
         reset_github_token()
         return 0
 
-    if UPDATE_MODE:
-        dim("Update mode: keeping all selected agents (use --no-* to exclude).")
+    if UPDATE_MODE or REINSTALL:
+        mode = "Update" if UPDATE_MODE else "Reinstall"
+        dim(f"{mode} mode: keeping all selected agents (use --no-* to exclude).")
     else:
         choose_apps()
 
@@ -3706,6 +4126,10 @@ def _main(os_release: dict[str, str]) -> int:
     if INSTALL_OPENCLAW:
         print("  3c. OpenClaw Control UI: http://127.0.0.1:18789/ (`openclaw dashboard`).")
         print("      It has the same MCPs in ~/.openclaw/openclaw.json.")
+    if INSTALL_RUST_ANYTHING:
+        print("  3d. rust-anything: `rust-anything analyze .` or `rust-anything go -- <workload>`.")
+        print("      The MCP server and the skill are already registered in OpenCode.")
+        print("      Porting needs a Rust toolchain: rustup or `dnf install rust cargo`.")
     print()
     print("  4. Smoke test:")
     print('       "Use rea to open /usr/bin/ls and show me the binary_overview."')
@@ -3717,6 +4141,8 @@ def _main(os_release: dict[str, str]) -> int:
         print(f"  {PI_CONFIG_DIR / 'agent' / 'mcp.json'}")
     if INSTALL_OPENCLAW:
         print("  ~/.openclaw/openclaw.json")
+    if INSTALL_RUST_ANYTHING:
+        print("  ~/.config/opencode/skills/rust-anything/SKILL.md")
     print()
     print_bold("Docs")
     print(f"  {REPO_URL}")

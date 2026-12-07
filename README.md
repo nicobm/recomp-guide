@@ -1,12 +1,13 @@
 # Guía para montar un entorno de ingeniería inversa y recompilación con OpenCode, MCPs y OpenClaw
 
-Ghidra/REA, romdev, GitHub MCP, Pi y Desktop Plus, todo nativo dentro de una VM de GNOME Boxes.
+Ghidra/REA, romdev, GitHub MCP, Pi, rust-anything y Desktop Plus, todo nativo dentro de una VM de GNOME Boxes.
 
 Guía para montar un entorno de ingeniería inversa y recompilación **todo nativo** en
 **Fedora Workstation**, pensado para correr dentro de una VM de **GNOME Boxes**: OpenCode
 Desktop como agente, Ghidra/REA para binarios nativos, romdevtools para ROMs, emuladores y
 recompilación, el GitHub MCP para buscar en repos de descompilación, Desktop Plus como
-cliente Git gráfico y **OpenClaw** como asistente personal de IA. OpenClaw se instala desde
+cliente Git gráfico, **rust-anything** para migrar código a Rust con paridad de
+comportamiento y **OpenClaw** como asistente personal de IA. OpenClaw se instala desde
 el repositorio de Fedora (`dnf install openclaw`), no desde un AppImage.
 
 Nada de capas intermedias: todo vive en tu `$HOME` o en paquetes del sistema, habla por
@@ -74,14 +75,23 @@ OpenCode Desktop consume REA y romdev como servidores `remote` por loopback, y l
 GitHub MCP como proceso local. Ninguno necesita permisos especiales.
 
 Además de los MCP, el instalador deja listos **tres agentes que consumen esos mismos MCP** y
-que se eligen en el menú inicial: OpenCode Desktop (ya descripto arriba), Pi y OpenClaw.
-También instala una aplicación aparte, Desktop Plus, que no usa MCP:
+que se eligen en el menú inicial: OpenCode Desktop (ya descripto arriba), Pi y OpenClaw. El
+mismo menú ofrece **rust-anything**, que no es un agente sino un arnés de migración a Rust
+(CLI + MCP + skill) para que el agente portee código. También instala una aplicación aparte,
+Desktop Plus, que no usa MCP:
 
 - **Pi** (`pi`): agente de código minimalista y extensible en terminal, instalado desde la
   última release verificada de GitHub. Registra rea, romdev y github en `~/.pi/agent/mcp.json`.
 - **OpenClaw** (`openclaw`): asistente personal de IA, instalado desde los repositorios de
   Fedora. Queda disponible como comando y en el menú de aplicaciones; ve los mismos MCP desde
   `~/.openclaw/openclaw.json` y se actualiza con `dnf upgrade`.
+- **rust-anything** (`rust-anything`): CLI + servidor MCP + skill para migrar código a Rust
+  pieza por pieza, verificando que el port mantenga el comportamiento del original. Se instala
+  desde la última release de GitHub `erkamyaman/rust-anything`, con el tarball verificado
+  contra su `SHA256SUMS`; el binario queda en `~/.local/lib/rust-anything` y el symlink en
+  `~/.local/bin/rust-anything`. `rust-anything setup` registra su MCP y su skill en OpenCode.
+  Para portar código hace falta además un toolchain de Rust (`rustup` o los paquetes
+  `rust`/`cargo`).
 - **Desktop Plus** (`desktop-plus`): fork open source de GitHub Desktop con soporte Linux,
   para clonar, ver diffs, commitear, pushear y abrir PRs sin manejar tokens a mano. No consume
   MCP.
@@ -103,6 +113,7 @@ aislamiento: por eso la guía asume una VM.
 | **REA** (`rea-agents`) | CLI + servidor MCP en Node | npm global (`npm install -g rea-agents`) | `~/.npm-global/` | Habla con Ghidra y expone las herramientas MCP |
 | **mcp-proxy** | Puente stdio ⇄ HTTP para MCP | PyPI, instalado con `uv tool install` | `~/.local/bin/mcp-proxy` | Expone `rea mcp` en `:8082` |
 | **romdevtools** | Servidor MCP + HTTP para consolas retro | npm global con Node 24 (`npm-24`) | `~/.npm-global/` + `node-24` | Compila, ejecuta, analiza y recompila ROMs |
+| **rust-anything** | CLI + MCP + skill para migrar a Rust con paridad de comportamiento | Release de GitHub `erkamyaman/rust-anything` (tarball verificado con SHA256) | `~/.local/lib/rust-anything` + `~/.local/bin/rust-anything` | Analiza, graba el comportamiento original y verifica el port (`analyze`, `go`, `gate`) |
 | **GitHub MCP** (`github-mcp-server`) | Servidor MCP read-only | Release de GitHub `github/github-mcp-server` | `~/.local/bin/github-mcp-server` y `recomp-start-github` | Búsqueda de código, issues y pull requests |
 | **uv** | Gestor de paquetes Python | Repositorios base de Fedora (`dnf`) | `/usr/bin/uv` | Instala `mcp-proxy` aislado |
 | **JDK** | Java Development Kit | Repositorios de Fedora (`dnf`): 25, 21 o latest | `java-25-openjdk-devel` (o equivalente) | Lo usa Ghidra headless |
@@ -174,6 +185,15 @@ curl -fsSL https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.py -o 
 python3 run.py
 ```
 
+`run.py` tiene cuatro comandos:
+
+```bash
+python3 run.py            # instala lo que falta (o: python3 run.py install)
+python3 run.py update     # actualiza todo lo administrado
+python3 run.py reinstall  # reinstala/sobrescribe todo
+python3 run.py uninstall  # desinstala todo (o: uninstall <componente>)
+```
+
 También podés darle permisos de ejecución y lanzarlo directamente:
 
 ```bash
@@ -194,33 +214,47 @@ Todo el detalle (salida de `dnf`, `npm`, avisos, etc.) se guarda igual en
 `-v`.
 
 En una sesión interactiva, `run.py` **siempre muestra un menú** para elegir qué agentes
-instalar: `opencode`, `pi` y `openclaw`. Entrar sin escribir nada (o `all`) elige los tres;
-`none`, números (`1,3`) o nombres (`pi openclaw`) también funcionan. Desktop Plus y el resto
-del entorno (MCP, Ghidra, Node, etc.) se instalan igual. Con `--yes` o sin TTY no hay menú: se
-instalan los tres salvo que se usen las flags `--no-*`.
+instalar: `opencode`, `pi`, `openclaw` y `rust-anything`. Entrar sin escribir nada (o `all`)
+elige los cuatro; `none`, números (`1,3`) o nombres (`pi openclaw`) también funcionan.
+Desktop Plus y el resto del entorno (MCP, Ghidra, Node, etc.) se instalan igual. Con `--yes` o
+sin TTY no hay menú: se instalan los cuatro salvo que se usen las flags `--no-*`.
 
 Aparte del menú, las preguntas son las mismas de siempre: con el GitHub MCP, en una sesión
 interactiva **siempre preguntá qué hacer** (`install`, `update`, `uninstall` o `skip`;
 Enter = `skip`), y OpenCode/Pi solo preguntan si están corriendo, para cerrarlos antes de
 actualizar. Con `--yes` no pregunta nada y con `--no-github` ni siquiera toca el GitHub MCP.
 
+`run.py` acepta cuatro comandos:
+
+| Comando | Qué hace |
+| --- | --- |
+| `python3 run.py` o `python3 run.py install` | Instala lo que falta. Si un componente ya está instalado y su versión coincide, lo saltea: una segunda corrida es rápida. |
+| `python3 run.py update` | Actualiza los componentes administrados a la última versión. |
+| `python3 run.py reinstall` | Reinstala/sobrescribe todos los componentes aunque ya estén al día. Sirve para reparar. |
+| `python3 run.py uninstall [componente]` | Desinstala todo lo que instaló `run.py` (pide confirmación). Si indicás un componente, desinstala solo ese. |
+
+Las flags `--update`, `--reinstall` y `--uninstall-all` siguen existiendo como alias de esos
+comandos.
+
 | Opción | Qué hace |
 | --- | --- |
 | `--dry-run` | Muestra el plan y no cambia nada. |
-| `--update`, `-update` | Fuerza el modo actualización: omite el menú de agentes (instala los tres salvo `--no-*`) y actualiza el GitHub MCP sin preguntar. Es equivalente a correr `run.py`, que ya actualiza todo lo que administra. |
+| `--update`, `-update` | Alias de `run.py update`: refresca metadatos, actualiza lo que `run.py` administra y omite el menú de agentes (usa los cuatro salvo `--no-*`). También trata al GitHub MCP como `update`. |
+| `--reinstall`, `-reinstall` | Alias de `run.py reinstall`: reinstala/sobrescribe todos los componentes administrados aunque ya estén instalados y al día. Sirve para reparar; no es un `dnf upgrade` global. |
 | `--verbose`, `-verbose`, `-v` | Muestra toda la salida de la instalación en la terminal. Por defecto solo se ven las líneas de progreso; el detalle siempre queda en el log. |
 | `--confirm` | Pide confirmación antes de instalar. En interactivo ya aparece el menú; por defecto no pide esta confirmación adicional. |
-| `--yes` | No pregunta nada: omite el menú (instala los tres salvo `--no-*`), para GitHub MCP equivale a `install` y aplica las actualizaciones sin preguntar, incluido el cierre de OpenCode o Pi. |
+| `--yes` | No pregunta nada: omite el menú (instala los cuatro salvo `--no-*`), para GitHub MCP equivale a `install` y aplica las actualizaciones sin preguntar, incluido el cierre de OpenCode o Pi. |
 | `--no-services` | No instala los servicios systemd; arrancás los lanzadores a mano. |
 | `--no-github` | No instala el GitHub MCP server. |
-| `--uninstall COMPONENT` | Desinstala un componente: `opencode`, `pi`, `github-mcp`, `ghidra`, `desktop-plus`, `openclaw`, `rea`, `romdev`, `mcp-proxy`, `nodejs24`, `jdk` o `services`. |
-| `--uninstall-all` | Desinstala todo lo que agregó `run.py`: paquetes, repos RPM, lanzadores, servicios, entradas MCP de los tres agentes, token y directorios de configuración. Deja intactos los paquetes base y los proyectos/sesiones fuera de esos directorios. |
+| `--uninstall COMPONENT` | Desinstala un componente: `opencode`, `pi`, `github-mcp`, `ghidra`, `desktop-plus`, `openclaw`, `rust-anything`, `rea`, `romdev`, `mcp-proxy`, `nodejs24`, `jdk` o `services`. |
+| `--uninstall-all` | Alias de `run.py uninstall`: desinstala todo lo que agregó `run.py`: paquetes, repos RPM, lanzadores, servicios, entradas MCP de los agentes, token y directorios de configuración. Deja intactos los paquetes base y los proyectos/sesiones fuera de esos directorios. |
 | `--uninstall-services` | Detiene y elimina solo los servicios de usuario (comportamiento anterior de `--uninstall`). |
 | `--token-reset` | Borra el token del GNOME Keyring y la entrada `github` de OpenCode, Pi y OpenClaw. |
 | `--with-cli` | Además de la GUI, instala el CLI de OpenCode (si OpenCode está seleccionado). |
 | `--no-opencode` | No instala OpenCode Desktop ni escribe su configuración (en interactivo el menú manda). |
 | `--no-pi` | No instala Pi (en interactivo el menú manda). |
 | `--no-openclaw` | No instala OpenClaw desde los repositorios de Fedora (en interactivo el menú manda). |
+| `--no-rust-anything` | No instala el CLI de rust-anything ni registra su MCP/skill (en interactivo el menú manda). |
 | `--version` | Muestra la versión del instalador. |
 
 **Qué instala y configura:**
@@ -238,34 +272,44 @@ actualizar. Con `--yes` no pregunta nada y con `--no-github` ni siquiera toca el
    `SHA256SUMS` de esa release antes de instalar o actualizar el RPM (tampoco está en los
    repos base de Fedora).
 6. `mcp-proxy`, `rea-agents` + el skill de REA, y `romdevtools`.
-7. `github-mcp-server` en modo read-only y el lanzador `recomp-start-github`.
-8. `~/.config/opencode/opencode.json` con rea, romdev y github (este último solo si hay token).
-9. Lanzadores Python `recomp-start-mcp`, `recomp-start-romdev`, `recomp-start-github` y
-   `recomp-doctor` (más `romdev-server`).
-10. Servicios de usuario `recomp-mcp` y `recomp-romdev`, habilitados y arrancados.
-11. Un smoke test real de los endpoints de REA y romdev.
-12. Desktop Plus (el fork de GitHub Desktop con soporte Linux) desde
+7. `rust-anything` (CLI + MCP + skill) desde la última release de GitHub
+   `erkamyaman/rust-anything`: tarball Linux verificado con el `SHA256SUMS`, binario en
+   `~/.local/lib/rust-anything` y symlink en `~/.local/bin/rust-anything`. Después,
+   `rust-anything setup --agent opencode` registra su MCP y su skill. Para portar código hace
+   falta además un toolchain de Rust (`rustup` o los paquetes `rust`/`cargo`).
+8. `github-mcp-server` en modo read-only y el lanzador `recomp-start-github`.
+9. `~/.config/opencode/opencode.json` con rea, romdev, rust-anything y github (este último
+   solo si hay token).
+10. Lanzadores Python `recomp-start-mcp`, `recomp-start-romdev`, `recomp-start-github` y
+    `recomp-doctor` (más `romdev-server`).
+11. Servicios de usuario `recomp-mcp` y `recomp-romdev`, habilitados y arrancados.
+12. Un smoke test real de los endpoints de REA y romdev.
+13. Desktop Plus (el fork de GitHub Desktop con soporte Linux) desde
     `rpm.desktop-plus.org`, con su repositorio y clave GPG.
-13. Pi desde la última release de GitHub `earendil-works/pi`: tarball Linux verificado con
+14. Pi desde la última release de GitHub `earendil-works/pi`: tarball Linux verificado con
     el `SHA256SUMS` de esa release, binario en `~/.local/lib/pi` y symlink `~/.local/bin/pi`.
     Escribí `~/.pi/agent/mcp.json` con rea, romdev y github.
-14. OpenClaw desde el repositorio de Fedora (`dnf install openclaw`), con la versión que
+15. OpenClaw desde el repositorio de Fedora (`dnf install openclaw`), con la versión que
     mantiene tu release. No se baja nada de GitHub. Con `openclaw config set` registra los mismos
     MCP en `~/.openclaw/openclaw.json`, preservando el resto de tu configuración.
 
-Los puntos 5, 13 y 14 dependen del menú inicial: si deseleccionás un agente, `run.py` no lo
+Los puntos 5, 7, 14 y 15 dependen del menú inicial: si deseleccionás un agente, `run.py` no lo
 instala ni escribe su configuración.
 
 El log completo queda en `~/.cache/recomp-guide/install-*.log`.
 
-**Actualizaciones automáticas.** Cada `python3 run.py` refresca los metadatos de `dnf` y, si
-encuentra versiones nuevas de lo que administra, las instala: paquetes base, JDK, Node 24,
-Ghidra, Desktop Plus, OpenClaw, OpenCode, Pi, mcp-proxy, REA, romdevtools y el GitHub MCP (si
-está instalado y elegís `install`/`update`, o usás `--yes`). OpenCode y Pi se actualizan solos;
-únicamente preguntan si están corriendo, para cerrarlos antes de reemplazar los archivos.
-`--update`/`-update` es un atajo para este mismo flujo: saltea el menú y trata al GitHub MCP
-como `update`. **No** es un `dnf upgrade` global del sistema: solo actualiza lo que `run.py`
-administra.
+**Re-ejecución rápida.** Si volvés a correr `python3 run.py` después de una instalación
+exitosa, el instalador verifica la versión de cada componente y **no reinstala lo que ya está
+al día**: se saltea `dnf` si los paquetes base están presentes, y lo mismo con JDK, Node 24,
+Ghidra, Desktop Plus, OpenClaw, mcp-proxy, REA, romdevtools, OpenCode, Pi, rust-anything y el
+GitHub MCP. Una segunda corrida tarda segundos, no minutos.
+
+- `run.py update` (o `--update`) fuerza el camino de actualización: refresca metadatos de
+  `dnf`, actualiza paquetes y herramientas, y trata al GitHub MCP como `update`.
+- `run.py reinstall` (o `--reinstall`) reinstala/sobrescribe todo lo administrado aunque ya
+  esté al día; sirve para reparar.
+- Ninguno de los dos es un `dnf upgrade` global del sistema: solo tocan lo que `run.py`
+  administra.
 
 Cuando el instalador necesita `sudo`, pide la contraseña con un **diálogo gráfico de GNOME**
 (`zenity`; si todavía no está, usa `pinentry-gnome3`, que suele venir instalado). La
