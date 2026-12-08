@@ -478,7 +478,9 @@ nueva, muestra un bloque como:
 ```
 
 Ese chequeo es informativo: no actualiza nada por sí solo. `run.py update` es el que refresca
-los metadatos y aplica las actualizaciones.
+los metadatos y aplica las actualizaciones. Si una versión nueva no es compatible con lo
+instalado, aparece como `blocked` y no se intenta: por ejemplo, REA 7 requiere Ghidra >= 12.2,
+así que con Ghidra 12.1.4 se conserva REA 6.7.0.
 
 Cuando el instalador necesita `sudo`, pide la contraseña con un **diálogo gráfico de GNOME**
 (`zenity`; si todavía no está, usa `pinentry-gnome3`, que suele venir instalado). La
@@ -1191,7 +1193,7 @@ durante la instalación, en tu terminal; el agente nunca la ve.
 | Actualizar Ghidra | `python3 run.py update` o `sudo dnf upgrade --refresh ghidra` |
 | Actualizar OpenCode | `python3 run.py update`: busca la última release, verifica SHA256 y actualiza; si está corriendo, pregunta si cerrarlo |
 | Actualizar mcp-proxy | `python3 run.py update` o `uv tool upgrade mcp-proxy` |
-| Actualizar REA | `python3 run.py update` o `npm update -g rea-agents` |
+| Actualizar REA | `python3 run.py update`; REA 7 requiere Ghidra >= 12.2, con 12.1.4 se conserva 6.7.0 |
 | Actualizar romdev | `python3 run.py update` o `npm-24 update -g romdevtools` |
 | Actualizar OpenClaw | `sudo dnf upgrade openclaw` o `python3 run.py update --with-openclaw` |
 | Reinstalar OpenClaw | `sudo dnf reinstall openclaw` |

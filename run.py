@@ -76,7 +76,7 @@ def _preload_stdlib() -> None:
 
 _preload_stdlib()
 
-SCRIPT_VERSION = "3.11.0"
+SCRIPT_VERSION = "3.11.1"
 REPO_URL = "https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL = "https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.py"
 OPENCODE_REPO = "anomalyco/opencode"
@@ -3887,9 +3887,13 @@ def collect_version_rows(
     return rows
 
 
-def version_status(installed: str, latest: str) -> str:
+def version_status(label: str, installed: str, latest: str) -> str:
     if not latest:
         return "unknown"
+    if label == "REA" and version_at_least(latest, "7.0.0"):
+        ghidra = installed_ghidra_version()
+        if ghidra and not version_at_least(ghidra, "12.2"):
+            return "blocked"
     return (
         "up to date"
         if browse_version_at_least(installed, latest)
@@ -3920,8 +3924,9 @@ def report_updates() -> None:
     )
     outdated: list[tuple[str, str, str]] = []
     unknown: list[str] = []
+    blocked: list[str] = []
     for label, installed, latest in rows:
-        status = version_status(installed, latest)
+        status = version_status(label, installed, latest)
         print(
             f"  {label:<21} {installed:<18} "
             f"{(latest or '?'):<18} {status}",
@@ -3931,6 +3936,8 @@ def report_updates() -> None:
             outdated.append((label, installed, latest))
         elif status == "unknown":
             unknown.append(label)
+        elif status == "blocked":
+            blocked.append(label)
 
     print(flush=True)
     if outdated:
@@ -3938,8 +3945,17 @@ def report_updates() -> None:
         for label, installed, latest in outdated:
             warn(f"  {label}: {installed} -> {latest}")
         print("  Run ./run.py --update to apply them.", flush=True)
+    elif blocked:
+        ok("No automatic updates available.")
     else:
         ok("Installed components are up to date.")
+    if blocked:
+        warn("Blocked by a version requirement:")
+        if "REA" in blocked:
+            warn(
+                "  REA requires Ghidra >= 12.2; installed: "
+                f"{installed_ghidra_version() or 'unknown'}"
+            )
     if unknown:
         warn("Could not check: " + ", ".join(unknown))
 
@@ -3953,7 +3969,7 @@ def check_outdated_components() -> None:
     outdated = [
         (label, installed, latest)
         for label, installed, latest in rows
-        if latest and not browse_version_at_least(installed, latest)
+        if version_status(label, installed, latest) == "update available"
     ]
     if not outdated:
         return
@@ -4757,33 +4773,57 @@ def install_workstation() -> None:
     rea_package = NPM_GLOBAL / "lib" / "node_modules" / "rea-agents"
     with progress("REA", version=installed_rea_version):
         rea_current = installed_rea_version()
+        rea_present = rea_bin.is_file() and rea_package.is_dir()
         rea_latest = (
             npm_latest_version("rea-agents")
-            if UPDATE_MODE or REINSTALL
+            if UPDATE_MODE or REINSTALL or not rea_present
             else ""
         )
-        rea_present = rea_bin.is_file() and rea_package.is_dir()
+        ghidra_current = installed_ghidra_version()
+        rea_needs_newer_ghidra = (
+            bool(rea_latest)
+            and version_at_least(rea_latest, "7.0.0")
+            and bool(ghidra_current)
+            and not version_at_least(ghidra_current, "12.2")
+        )
         rea_up_to_date = (
             rea_present
             and rea_current
             and rea_latest
             and version_at_least(rea_current, rea_latest)
         )
-        if (
-            rea_present
-            and not REINSTALL
-            and (not UPDATE_MODE or rea_up_to_date or not rea_latest)
+        if rea_present and (
+            rea_needs_newer_ghidra
+            or (
+                not REINSTALL
+                and (not UPDATE_MODE or rea_up_to_date or not rea_latest)
+            )
         ):
-            if UPDATE_MODE and rea_latest and rea_current:
+            if rea_needs_newer_ghidra:
+                warn(
+                    f"REA {rea_latest} requires Ghidra >= 12.2; "
+                    f"keeping {rea_current} with Ghidra {ghidra_current}"
+                )
+            elif UPDATE_MODE and rea_latest and rea_current:
                 ok(f"REA {rea_current} is up to date (latest: {rea_latest})")
             else:
                 ok("REA already installed; skipping npm")
         else:
             log("Installing REA")
+            if rea_needs_newer_ghidra:
+                warn(
+                    f"REA {rea_latest} requires Ghidra >= 12.2; "
+                    "installing 6.7.0"
+                )
             run(["npm", "config", "set", "prefix", str(NPM_GLOBAL)], check=False)
+            install_rea = (
+                "rea-agents@6.7.0"
+                if rea_needs_newer_ghidra
+                else "rea-agents"
+            )
             if (
                 run(
-                    ["npm", "install", "--global", "rea-agents"],
+                    ["npm", "install", "--global", install_rea],
                     check=False,
                 ).returncode
                 != 0
