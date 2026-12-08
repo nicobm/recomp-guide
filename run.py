@@ -9,7 +9,8 @@ License: MIT
 
 Usage:
     ./run.py                  # install / repair (skip current components)
-    ./run.py update           # update every installed managed component
+    ./run.py check            # check installed/latest versions, change nothing
+    ./run.py update           # update only the components that are outdated
     ./run.py reinstall        # reinstall every installed managed component
     ./run.py uninstall        # uninstall everything this script installed
     ./run.py --dry-run        # show what would be done
@@ -75,7 +76,7 @@ def _preload_stdlib() -> None:
 
 _preload_stdlib()
 
-SCRIPT_VERSION = "3.10.2"
+SCRIPT_VERSION = "3.11.0"
 REPO_URL = "https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL = "https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.py"
 OPENCODE_REPO = "anomalyco/opencode"
@@ -164,6 +165,7 @@ DRY_RUN = False
 VERBOSE = False
 UPDATE_MODE = False
 REINSTALL = False
+CHECK_ONLY = False
 OPENCLAW_UNINSTALL_MODE = "all"
 PROGRESS_ACTIVE = False
 _PROGRESS_ERRORS: list[str] = []
@@ -3768,52 +3770,191 @@ def installed_romdev_version() -> str:
     return npm_package_version(package)
 
 
-def check_outdated_components() -> None:
-    """Avisa si un componente quedó atrás respecto de repos, npm, PyPI o GitHub."""
-    outdated: list[tuple[str, str, str]] = []
+def github_latest_tag(repo: str) -> str:
+    data = fetch_json_quiet(
+        f"https://api.github.com/repos/{repo}/releases/latest"
+    )
+    if not isinstance(data, dict):
+        return ""
+    return str(data.get("tag_name") or "")
 
-    def check(label: str, installed: str, latest: str) -> None:
-        if installed and latest and not version_at_least(installed, latest):
-            outdated.append((label, installed, latest))
 
-    if not (UPDATE_MODE or REINSTALL):
-        check(
+def collect_version_rows(
+    *,
+    include_github: bool = False,
+    include_dnf: bool = True,
+) -> list[tuple[str, str, str]]:
+    """(componente, versión instalada, última disponible) de lo instalado."""
+    rows: list[tuple[str, str, str]] = []
+
+    def add(
+        label: str,
+        installed: str,
+        latest: Callable[[], str],
+    ) -> None:
+        if installed:
+            rows.append((label, installed, latest()))
+
+    if include_dnf:
+        add(
             "Desktop Plus",
             installed_desktop_plus_version(),
-            dnf_latest_version("desktop-plus"),
+            lambda: dnf_latest_version("desktop-plus"),
         )
-        check(
+        add(
             "Ungoogled Chromium",
             installed_ungoogled_chromium_version(),
-            dnf_latest_version("ungoogled-chromium"),
+            lambda: dnf_latest_version("ungoogled-chromium"),
         )
         jdk_package, jdk_version = installed_jdk_package()
         if jdk_package:
-            check("JDK", jdk_version, dnf_latest_version(jdk_package))
-        check(
+            add("JDK", jdk_version, lambda: dnf_latest_version(jdk_package))
+        add(
             "Node 24",
             installed_node24_version(),
-            dnf_latest_version("nodejs24"),
+            lambda: dnf_latest_version("nodejs24"),
         )
-        check(
+        add(
             "Ghidra",
             installed_ghidra_version(),
-            dnf_latest_version("ghidra"),
+            lambda: dnf_latest_version("ghidra"),
         )
-        if INSTALL_OPENCLAW:
-            check(
-                "OpenClaw",
-                installed_openclaw_version(),
-                dnf_latest_version("openclaw"),
-            )
-    check(
+        add(
+            "OpenClaw",
+            installed_openclaw_version(),
+            lambda: dnf_latest_version("openclaw"),
+        )
+
+    add(
         "mcp-proxy",
         installed_mcp_proxy_version(),
-        pypi_latest_version("mcp-proxy"),
+        lambda: pypi_latest_version("mcp-proxy"),
     )
-    check("REA", installed_rea_version(), npm_latest_version("rea-agents"))
-    check("romdev", installed_romdev_version(), npm_latest_version("romdevtools"))
+    add(
+        "REA",
+        installed_rea_version(),
+        lambda: npm_latest_version("rea-agents"),
+    )
+    add(
+        "romdev",
+        installed_romdev_version(),
+        lambda: npm_latest_version("romdevtools"),
+    )
 
+    if include_github:
+        add(
+            "OpenCode",
+            installed_opencode_version(),
+            lambda: github_latest_tag(OPENCODE_REPO),
+        )
+        add(
+            "OpenCode Browse",
+            browse_cli_version(),
+            lambda: github_latest_tag(BROWSE_REPO),
+        )
+        extension = find_browse_extension()
+        if extension:
+            latest_extension = browse_latest_extension()
+            add(
+                "Browse extension",
+                browse_extension_version(extension),
+                lambda: (
+                    str(latest_extension["version"])
+                    if latest_extension
+                    else ""
+                ),
+            )
+        add(
+            "rust-anything",
+            installed_rust_anything_version(),
+            lambda: github_latest_tag(RUST_ANYTHING_REPO),
+        )
+        add(
+            "Pi",
+            installed_pi_version(),
+            lambda: github_latest_tag(PI_REPO),
+        )
+        github_binary = BIN_DIR / "github-mcp-server"
+        add(
+            "GitHub MCP",
+            (
+                installed_github_mcp_version(github_binary)
+                if github_binary.is_file()
+                else ""
+            ),
+            lambda: github_latest_tag(GITHUB_MCP_REPO),
+        )
+    return rows
+
+
+def version_status(installed: str, latest: str) -> str:
+    if not latest:
+        return "unknown"
+    return (
+        "up to date"
+        if browse_version_at_least(installed, latest)
+        else "update available"
+    )
+
+
+def report_updates() -> None:
+    """Muestra versiones instaladas y disponibles sin modificar nada."""
+    print_bold("Update check")
+    print(
+        "  dnf uses cached repository metadata; nothing is refreshed.",
+        flush=True,
+    )
+    print(flush=True)
+    rows = collect_version_rows(include_github=True, include_dnf=True)
+    if not rows:
+        warn("No managed components are installed.")
+        return
+
+    print(
+        f"  {'Component':<21} {'Installed':<18} {'Latest':<18} Status",
+        flush=True,
+    )
+    print(
+        f"  {'-' * 21} {'-' * 18} {'-' * 18} {'-' * 16}",
+        flush=True,
+    )
+    outdated: list[tuple[str, str, str]] = []
+    unknown: list[str] = []
+    for label, installed, latest in rows:
+        status = version_status(installed, latest)
+        print(
+            f"  {label:<21} {installed:<18} "
+            f"{(latest or '?'):<18} {status}",
+            flush=True,
+        )
+        if status == "update available":
+            outdated.append((label, installed, latest))
+        elif status == "unknown":
+            unknown.append(label)
+
+    print(flush=True)
+    if outdated:
+        warn("Updates available:")
+        for label, installed, latest in outdated:
+            warn(f"  {label}: {installed} -> {latest}")
+        print("  Run ./run.py --update to apply them.", flush=True)
+    else:
+        ok("Installed components are up to date.")
+    if unknown:
+        warn("Could not check: " + ", ".join(unknown))
+
+
+def check_outdated_components() -> None:
+    """Avisa si un componente quedó atrás respecto de repos, npm o PyPI."""
+    rows = collect_version_rows(
+        include_github=False,
+        include_dnf=not (UPDATE_MODE or REINSTALL),
+    )
+    outdated = [
+        (label, installed, latest)
+        for label, installed, latest in rows
+        if latest and not browse_version_at_least(installed, latest)
+    ]
     if not outdated:
         return
     if UPDATE_MODE or REINSTALL:
@@ -4844,9 +4985,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "command",
         nargs="?",
         default="install",
-        choices=("install", "update", "reinstall", "uninstall"),
+        choices=("install", "update", "reinstall", "check", "uninstall"),
         help=(
-            "what to do: install (default), update, reinstall or uninstall"
+            "what to do: install (default), update, reinstall, check or uninstall"
         ),
     )
     parser.add_argument(
@@ -4867,6 +5008,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--dry-run", action="store_true", help="print the plan and exit"
+    )
+    parser.add_argument(
+        "--check",
+        "-check",
+        action="store_true",
+        help="check for updates without installing or changing anything",
     )
     parser.add_argument(
         "--update",
@@ -5066,6 +5213,8 @@ def say_common(os_release: dict[str, str]) -> None:
     print()
     print_bold(f"recomp-guide v{SCRIPT_VERSION}")
     print(f"  Edition:   {C_GREEN}workstation{C_RESET}")
+    if CHECK_ONLY:
+        print(f"  Mode:      {C_GREEN}check{C_RESET}")
     if UPDATE_MODE:
         print(f"  Mode:      {C_GREEN}update{C_RESET}")
     if REINSTALL:
@@ -5203,7 +5352,7 @@ def dry_run_plan() -> None:
 def main(argv: list[str] | None = None) -> int:
     global ASSUME_YES, CONFIRM_INSTALL, DRY_RUN, INSTALL_SERVICES
     global UNINSTALL_ALL, UNINSTALL_COMPONENT, UNINSTALL_SERVICES, VERBOSE, UPDATE_MODE
-    global REINSTALL
+    global REINSTALL, CHECK_ONLY
     global _TEE
     global TOKEN_RESET, INSTALL_GITHUB, WITH_CLI, ARCH, LOG_FILE
     global INSTALL_OPENCODE, INSTALL_PI, INSTALL_OPENCLAW, INSTALL_RUST_ANYTHING
@@ -5220,6 +5369,7 @@ def main(argv: list[str] | None = None) -> int:
     VERBOSE = args.verbose
     UPDATE_MODE = args.update or command == "update"
     REINSTALL = args.reinstall or command == "reinstall"
+    CHECK_ONLY = args.check or command == "check"
     INSTALL_SERVICES = not args.no_services
     UNINSTALL_ALL = args.uninstall_all or command == "uninstall"
     UNINSTALL_COMPONENT = args.target or args.uninstall or ""
@@ -5275,7 +5425,7 @@ def main(argv: list[str] | None = None) -> int:
     tee = Tee(LOG_FILE)
     _TEE = tee
     try:
-        if not DRY_RUN:
+        if not DRY_RUN and not CHECK_ONLY:
             configure_sudo_gui()
         return _main(os_release)
     except KeyboardInterrupt:
@@ -5295,6 +5445,10 @@ def _main(os_release: dict[str, str]) -> int:
     global OPENCLAW_UNINSTALL_MODE
     say_common(os_release)
     print(f"  Repo:      {REPO_URL}\n", flush=True)
+
+    if CHECK_ONLY:
+        report_updates()
+        return 0
 
     if UNINSTALL_SERVICES:
         if DRY_RUN:

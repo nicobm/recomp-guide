@@ -284,11 +284,12 @@ curl -fsSL https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.py -o 
 python3 run.py
 ```
 
-`run.py` tiene cuatro comandos:
+`run.py` tiene cinco comandos:
 
 ```bash
 python3 run.py            # instala lo que falta (o: python3 run.py install)
-python3 run.py update     # actualiza todo lo administrado
+python3 run.py check      # solo consulta versiones, sin cambiar nada
+python3 run.py update     # actualiza solo lo que está atrasado
 python3 run.py reinstall  # reinstala/sobrescribe todo
 python3 run.py uninstall  # desinstala todo (o: uninstall <componente>)
 ```
@@ -328,21 +329,23 @@ interactiva **siempre preguntá qué hacer** (`install`, `update`, `uninstall` o
 Enter = `skip`), y OpenCode/Pi solo preguntan si están corriendo, para cerrarlos antes de
 actualizar. Con `--yes` no pregunta nada y con `--no-github` ni siquiera toca el GitHub MCP.
 
-`run.py` acepta cuatro comandos:
+`run.py` acepta cinco comandos:
 
 | Comando | Qué hace |
 | --- | --- |
 | `python3 run.py` o `python3 run.py install` | Instala lo que falta. Si un componente ya está instalado y su versión coincide, lo saltea: una segunda corrida es rápida. |
 | `python3 run.py update` | Actualiza solo los componentes que tienen una versión nueva; no reinstala los que ya están al día. Pi y OpenClaw solo se actualizan si ya están instalados, salvo `--with-pi`/`--with-openclaw`. |
 | `python3 run.py reinstall` | Reinstala/sobrescribe los componentes instalados aunque ya estén al día. Pi y OpenClaw solo si ya existen o se piden con `--with-*`. Sirve para reparar. |
+| `python3 run.py check` | Solo consulta versiones instaladas y disponibles. No instala, no actualiza, no pide `sudo` y no modifica nada. Usa los metadatos cacheados de `dnf`, npm, PyPI y las releases de GitHub. |
 | `python3 run.py uninstall [componente]` | Desinstala todo lo que instaló `run.py` (pide confirmación). Si indicás un componente, desinstala solo ese. |
 
-Las flags `--update`, `--reinstall` y `--uninstall-all` siguen existiendo como alias de esos
-comandos.
+Las flags `--check`, `--update`, `--reinstall` y `--uninstall-all` siguen existiendo como
+alias de esos comandos.
 
 | Opción | Qué hace |
 | --- | --- |
 | `--dry-run` | Muestra el plan y no cambia nada. |
+| `--check`, `-check` | Alias de `run.py check`: muestra una tabla con versión instalada, última disponible y estado, sin instalar ni modificar nada. |
 | `--update`, `-update` | Alias de `run.py update`: refresca metadatos, actualiza lo que `run.py` administra y omite el menú de agentes. Pi/OpenClaw solo si ya están instalados o con `--with-*`. También trata al GitHub MCP como `update`. |
 | `--reinstall`, `-reinstall` | Alias de `run.py reinstall`: reinstala/sobrescribe los componentes instalados, incluso si ya están al día. Pi/OpenClaw solo si ya existen o con `--with-*`. No es un `dnf upgrade` global. |
 | `--verbose`, `-verbose`, `-v` | Muestra toda la salida de la instalación en la terminal. Por defecto solo se ven las líneas de progreso; el detalle siempre queda en el log. |
@@ -1183,6 +1186,7 @@ durante la instalación, en tu terminal; el agente nunca la ve.
 
 | Tarea | Cómo hacerlo |
 | --- | --- |
+| Ver qué hay para actualizar | `python3 run.py check` (no instala ni modifica nada) |
 | Actualizar todo lo que administra `run.py` | `python3 run.py update` (Pi/OpenClaw solo si ya están instalados) |
 | Actualizar Ghidra | `python3 run.py update` o `sudo dnf upgrade --refresh ghidra` |
 | Actualizar OpenCode | `python3 run.py update`: busca la última release, verifica SHA256 y actualiza; si está corriendo, pregunta si cerrarlo |
