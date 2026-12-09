@@ -76,7 +76,7 @@ def _preload_stdlib() -> None:
 
 _preload_stdlib()
 
-SCRIPT_VERSION = "3.11.1"
+SCRIPT_VERSION = "3.11.2"
 REPO_URL = "https://github.com/nicobm/recomp-guide"
 RAW_RUN_URL = "https://raw.githubusercontent.com/nicobm/recomp-guide/main/run.py"
 OPENCODE_REPO = "anomalyco/opencode"
@@ -134,6 +134,24 @@ BIN_DIR = HOME / ".local" / "bin"
 CACHE_DIR = HOME / ".cache" / "recomp-guide"
 CONFIG_DIR = HOME / ".config" / "recomp-guide"
 OPENCODE_CONFIG = HOME / ".config" / "opencode" / "opencode.json"
+OPENCODE_GUI_BINARY = Path("/opt/OpenCode/ai.opencode")
+DESKTOP_PLUS_BINARY = Path("/usr/bin/desktop-plus")
+CHROMIUM_BINARY = Path("/usr/bin/ungoogled-chromium")
+OPENCODE_WAYLAND_LAUNCHER = BIN_DIR / "recomp-start-opencode"
+DESKTOP_PLUS_WAYLAND_LAUNCHER = BIN_DIR / "recomp-start-desktop-plus"
+CHROMIUM_WAYLAND_LAUNCHER = BIN_DIR / "recomp-start-chromium"
+DESKTOP_APPLICATIONS_DIR = HOME / ".local" / "share" / "applications"
+# Chromium pide dmabuf ABGR8888 con modificador LINEAR y miriway lo rechaza.
+# Desactivar el compositing GPU deja la ventana en Wayland nativo usando
+# buffers de memoria compartida; no hace falta XWayland ni el backend X11.
+CHROMIUM_WAYLAND_FLAGS = ("--ozone-platform=wayland", "--disable-gpu-compositing")
+CHROMIUM_DESKTOP_MARKER = "# recomp-guide: Chromium on native Wayland (LXQt/miriway)"
+CHROMIUM_DESKTOP_IDS = (
+    "ai.opencode.desktop.desktop",
+    "opencode-desktop.desktop",
+    "desktop-plus.desktop",
+    UNGOOGLED_CHROMIUM_DESKTOP,
+)
 PI_DIR = HOME / ".local" / "lib" / "pi"
 RUST_ANYTHING_DIR = HOME / ".local" / "lib" / "rust-anything"
 PI_CONFIG_DIR = HOME / ".pi"
@@ -573,6 +591,42 @@ def is_lxqt_session() -> bool:
             capture=True,
         )
         return result.returncode == 0
+    return False
+
+
+def is_wayland_session() -> bool:
+    """True si la sesión gráfica del usuario es Wayland.
+
+    Dentro de la sesión alcanza con WAYLAND_DISPLAY o XDG_SESSION_TYPE. Desde
+    una TTY o por SSH esas variables pueden faltar; en LXQt Wayland se mira si
+    corre miriway-shell y, como último recurso, lo que informa logind.
+    """
+    if os.environ.get("WAYLAND_DISPLAY"):
+        return True
+    if os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland":
+        return True
+    if "wayland" in os.environ.get("DESKTOP_SESSION", "").lower():
+        return True
+    if not is_lxqt_session():
+        return False
+    if (
+        have("pgrep")
+        and run(
+            ["pgrep", "-x", "miriway-shell"],
+            check=False,
+            capture=True,
+        ).returncode
+        == 0
+    ):
+        return True
+    session_id = os.environ.get("XDG_SESSION_ID", "")
+    if have("loginctl") and session_id:
+        result = run(
+            ["loginctl", "show-session", session_id, "-p", "Type", "--value"],
+            check=False,
+            capture=True,
+        )
+        return result.returncode == 0 and (result.stdout or "").strip() == "wayland"
     return False
 
 
@@ -1353,6 +1407,11 @@ def uninstall_opencode() -> None:
     close_opencode_processes()
     remove_file(BIN_DIR / "opencode")
     remove_file(HOME / ".opencode" / "bin" / "opencode")
+    remove_file(OPENCODE_WAYLAND_LAUNCHER)
+    if remove_chromium_desktop_overrides(
+        ("ai.opencode.desktop.desktop", "opencode-desktop.desktop")
+    ):
+        ok("OpenCode Wayland launcher and desktop override removed")
     # El token de la cuenta y los datos de sesión viven fuera del RPM: sin esto
     # una reinstalación vuelve a aparecer con la sesión ya iniciada.
     if secret_clear_attrs(("app_id", "ai.opencode.desktop")):
@@ -1439,6 +1498,9 @@ def uninstall_browse() -> None:
 
 
 def uninstall_ungoogled_chromium() -> None:
+    remove_file(CHROMIUM_WAYLAND_LAUNCHER)
+    if remove_chromium_desktop_overrides((UNGOOGLED_CHROMIUM_DESKTOP,)):
+        ok("ungoogled-chromium Wayland launcher and desktop override removed")
     if pkg_installed("ungoogled-chromium"):
         if (
             run(
@@ -1492,6 +1554,9 @@ def uninstall_ghidra() -> None:
 
 def uninstall_desktop_plus() -> None:
     kill_component_processes(("desktop-plus", "Desktop Plus"))
+    remove_file(DESKTOP_PLUS_WAYLAND_LAUNCHER)
+    if remove_chromium_desktop_overrides(("desktop-plus.desktop",)):
+        ok("Desktop Plus Wayland launcher and desktop override removed")
     if pkg_installed("desktop-plus"):
         if (
             run(
@@ -1986,6 +2051,30 @@ def main():
             "  lxqt links:   %s"
             % ("ready" if shutil.which("qtxdg-mat") else "missing qtxdg-tools")
         )
+    chromium_apps = (
+        (
+            "opencode",
+            HOME / ".local" / "bin" / "recomp-start-opencode",
+            Path("/opt/OpenCode/ai.opencode"),
+        ),
+        (
+            "desktop-plus",
+            HOME / ".local" / "bin" / "recomp-start-desktop-plus",
+            Path("/usr/bin/desktop-plus"),
+        ),
+        (
+            "chromium",
+            HOME / ".local" / "bin" / "recomp-start-chromium",
+            Path("/usr/bin/ungoogled-chromium"),
+        ),
+    )
+    for label, launcher, binary in chromium_apps:
+        if not binary.is_file():
+            continue
+        if launcher.is_file():
+            print("  %s wl: ready" % label)
+        elif "lxqt" in lxqt:
+            print("  %s wl: missing (re-run ./run.py)" % label)
     print()
     print("-- HTTP --")
     print("  rea  /mcp:  %s" % probe_mcp("http://127.0.0.1:8082/mcp"))
@@ -2145,9 +2234,195 @@ os.execv(str(server), [str(server), *sys.argv[1:]])
 
 
 # ---------------------------------------------------------------------------
-# MCP smoke test
+# Chromium-based apps on LXQt Wayland
 # ---------------------------------------------------------------------------
 
+
+def desktop_exec_quote(path: str) -> str:
+    """Cita una ruta para la clave Exec de un archivo .desktop."""
+    specials = (" ", chr(9), '"', "`", "$")
+    if not any(char in path for char in specials):
+        return path
+    escaped = (
+        path.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("`", "\\`")
+        .replace("$", "\\$")
+    )
+    return f'"{escaped}"'
+
+
+def write_chromium_wayland_launcher(
+    launcher: Path, binary: Path, label: str
+) -> None:
+    """Lanzador que mantiene la app en Wayland nativo, sin XWayland."""
+    write_executable(
+        launcher,
+        f'''\
+#!/usr/bin/env python3
+# Launch {label} on native Wayland.
+
+import os
+import sys
+
+BINARY = {str(binary)!r}
+FLAGS = {list(CHROMIUM_WAYLAND_FLAGS)!r}
+if not os.access(BINARY, os.X_OK):
+    print({launcher.name!r} + ": missing %s (re-run ./run.py)" % BINARY,
+          file=sys.stderr)
+    raise SystemExit(1)
+args = sys.argv[1:]
+# Solo fuerza Wayland si hay una sesión Wayland activa; en X11 arranca normal.
+flags = []
+if os.environ.get("WAYLAND_DISPLAY"):
+    # Los flags que ya pasó el usuario se respetan y no se duplican.
+    taken = {{arg.split("=", 1)[0] for arg in args}}
+    flags = [flag for flag in FLAGS if flag.split("=", 1)[0] not in taken]
+os.execv(BINARY, [BINARY, *flags, *args])
+''',
+    )
+
+
+def rewrite_desktop_entry(source: Path, name: str, exec_path: Path) -> bool:
+    """Copia una entrada .desktop del sistema apuntando cada Exec al wrapper.
+
+    Se conservan las claves, los grupos de acciones y las traducciones del
+    paquete; solo cambia el comando. Se escribe en
+    ~/.local/share/applications, que tiene prioridad sobre /usr/share, así que
+    el menú, los handlers de URL y las acciones "nueva ventana" usan el wrapper
+    sin tocar los archivos del RPM. Una actualización del paquete no lo pisa.
+    """
+    try:
+        lines = source.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return False
+    target = DESKTOP_APPLICATIONS_DIR / name
+    try:
+        existing = target.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        existing = ""
+    if existing and not is_recomp_desktop_override(existing):
+        warn(f"{target} was edited by hand; leaving it untouched")
+        return False
+    exec_line = desktop_exec_quote(str(exec_path))
+    result: list[str] = []
+    for line in lines:
+        if line.startswith("Exec="):
+            parts = line[len("Exec=") :].strip().split(None, 1)
+            rest = (" " + parts[1]) if len(parts) > 1 else ""
+            result.append("Exec=" + exec_line + rest)
+        else:
+            result.append(line)
+            if line.strip() == "[Desktop Entry]":
+                result.append(CHROMIUM_DESKTOP_MARKER)
+    write_file(target, "\n".join(result) + "\n")
+    return True
+
+
+def is_recomp_desktop_override(text: str) -> bool:
+    """True si el .desktop lo generó este script (cualquier versión)."""
+    return "recomp-guide:" in text and "native Wayland" in text
+
+
+def remove_chromium_desktop_overrides(
+    names: tuple[str, ...] | None = None,
+) -> bool:
+    """Borra solo los .desktop que escribió este script. True si borró alguno."""
+    removed = False
+    for name in names if names is not None else CHROMIUM_DESKTOP_IDS:
+        path = DESKTOP_APPLICATIONS_DIR / name
+        try:
+            if not is_recomp_desktop_override(
+                path.read_text(encoding="utf-8", errors="ignore")
+            ):
+                continue
+        except OSError:
+            continue
+        remove_file(path)
+        removed = True
+    return removed
+
+
+def chromium_apps() -> list[tuple[str, Path, Path, tuple[str, ...]]]:
+    """Apps Chromium instaladas: (nombre, lanzador, binario, entradas .desktop)."""
+    apps: list[tuple[str, Path, Path, tuple[str, ...]]] = []
+    if INSTALL_OPENCODE and OPENCODE_GUI_BINARY.is_file():
+        apps.append(
+            (
+                "OpenCode",
+                OPENCODE_WAYLAND_LAUNCHER,
+                OPENCODE_GUI_BINARY,
+                ("ai.opencode.desktop.desktop", "opencode-desktop.desktop"),
+            )
+        )
+    desktop_plus = shutil.which("desktop-plus")
+    if desktop_plus or DESKTOP_PLUS_BINARY.is_file():
+        apps.append(
+            (
+                "Desktop Plus",
+                DESKTOP_PLUS_WAYLAND_LAUNCHER,
+                Path(desktop_plus or DESKTOP_PLUS_BINARY),
+                ("desktop-plus.desktop",),
+            )
+        )
+    chromium = shutil.which("ungoogled-chromium")
+    if chromium or CHROMIUM_BINARY.is_file():
+        apps.append(
+            (
+                "ungoogled-chromium",
+                CHROMIUM_WAYLAND_LAUNCHER,
+                Path(chromium or CHROMIUM_BINARY),
+                (UNGOOGLED_CHROMIUM_DESKTOP,),
+            )
+        )
+    return apps
+
+
+def ensure_chromium_wayland_fix() -> None:
+    """Hace que las apps basadas en Chromium abran en Wayland nativo en LXQt.
+
+    En LXQt 2.5 / Fedora 45 el compositor Wayland es miriway. Chromium pide un
+    buffer dmabuf ABGR8888 con modificador LINEAR y miriway lo rechaza:
+
+        libwayland: [destroyed object]: error 4: Client requested unsupported
+        format/modifier combination DRM_FORMAT_ABGR8888/NONE:LINEAR
+
+    El proceso muere con un core dump antes de dibujar la ventana; pasa con
+    Electron (OpenCode, Desktop Plus) y con ungoogled-chromium. Desactivar el
+    compositing GPU (`--disable-gpu-compositing`) deja la app en Wayland nativo
+    con buffers de memoria compartida: no se usa XWayland ni el backend X11.
+    El lanzador y el override del menú se reescriben de forma idempotente.
+
+    En sesiones que no son LXQt Wayland se quitan los overrides de una corrida
+    anterior para que Chromium use el backend que corresponda.
+    """
+    apps = chromium_apps()
+    if not apps:
+        dim("No Chromium apps installed; skipping the LXQt Wayland launchers")
+        return
+
+    if not (is_lxqt_session() and is_wayland_session()):
+        if remove_chromium_desktop_overrides():
+            ok("Removed the stale LXQt Wayland overrides for Chromium apps")
+        dim("Not an LXQt Wayland session; Chromium apps keep their backend")
+        return
+
+    system_dir = Path("/usr/share/applications")
+    for label, launcher, binary, desktop_ids in apps:
+        write_chromium_wayland_launcher(launcher, binary, label)
+        for name in desktop_ids:
+            if not rewrite_desktop_entry(system_dir / name, name, launcher):
+                warn(f"Could not register the Wayland launcher for {name}")
+    ok(
+        "Native Wayland launchers ready for "
+        + ", ".join(label for label, *_rest in apps)
+        + " (--disable-gpu-compositing)"
+    )
+
+
+# ---------------------------------------------------------------------------
+# MCP smoke test
+# ---------------------------------------------------------------------------
 
 def mcp_probe(url: str, timeout: int = 5) -> bool:
     payload = json.dumps(
@@ -4965,6 +5240,7 @@ def install_workstation() -> None:
         ok("Launchers: recomp-start-mcp, recomp-start-romdev, recomp-doctor")
 
         write_doctor()
+        ensure_chromium_wayland_fix()
 
         if INSTALL_SERVICES:
             write_service_units()
@@ -5379,12 +5655,18 @@ def dry_run_plan() -> None:
         "open the GitHub login page in the browser."
     )
     print(
-        " 19. Install ungoogled-chromium from the COPR "
+        " 19. On LXQt Wayland (miriway), write recomp-start-opencode, "
+        "recomp-start-desktop-plus and recomp-start-chromium so Chromium-based "
+        "apps open in native Wayland with --disable-gpu-compositing "
+        "(no XWayland fallback)."
+    )
+    print(
+        " 20. Install ungoogled-chromium from the COPR "
         f"{UNGOOGLED_CHROMIUM_COPR}, remove Firefox/Falkon and set it as the "
         "default browser."
     )
     print(
-        " 20. Install the OpenCode Browse dev extension and register the "
+        " 21. Install the OpenCode Browse dev extension and register the "
         "browse MCP in OpenCode."
     )
 

@@ -107,6 +107,16 @@ Plus (no usa MCP) y ungoogled-chromium (lo usa Browse):
   instalado de forma nativa desde el COPR `wojnilowicz/ungoogled-chromium`. Queda como
   navegador predeterminado y es el que usa la extensión de OpenCode Browse.
 
+**En LXQt Wayland (miriway), las tres apps basadas en Chromium** (OpenCode, Desktop Plus y
+ungoogled-chromium) mueren al arrancar con `libwayland: ... Client requested unsupported
+format/modifier combination DRM_FORMAT_ABGR8888/NONE:LINEAR`. `run.py` escribe lanzadores
+`recomp-start-*` y entradas de menú en `~/.local/share/applications/` que agregan
+`--ozone-platform=wayland --disable-gpu-compositing`: siguen siendo Wayland nativo (no usan
+XWayland), conservan tu perfil y no tocan los archivos del RPM. La composición de la ventana
+va por buffers de memoria compartida: es el precio de quedarse en Wayland mientras miriway y
+Chromium no negocien el `dmabuf`. Si el mismo error aparece en otra sesión Wayland, agregá
+esos dos flags al comando.
+
 **La idea central:** todo corre con tu usuario, en el mismo sistema de archivos y la misma
 red. No hay que sincronizar un host inmutable con un contenedor. El costo es que no hay
 aislamiento: por eso la guía asume una VM.
@@ -566,6 +576,19 @@ para no cortar nada.
 > **GUI, no CLI:** `https://opencode.ai/v2/install` instala el CLI/TUI. La aplicación de
 > escritorio es el RPM. Si querés los dos, usá `python3 run.py --with-cli`.
 
+**En LXQt Wayland (miriway), `run.py` deja un lanzador que mantiene OpenCode en Wayland
+nativo.** Chromium pide un buffer `dmabuf` con formato `DRM_FORMAT_ABGR8888` y modificador
+`LINEAR`, y miriway lo rechaza con `Client requested unsupported format/modifier
+combination`; el proceso muere con un core dump antes de dibujar la ventana. El instalador
+escribe `~/.local/bin/recomp-start-opencode` y una copia de la entrada del menú en
+`~/.local/share/applications/` que agrega
+`--ozone-platform=wayland --disable-gpu-compositing`. Sigue siendo Wayland nativo: no usa
+XWayland ni el backend X11. Para probarlo a mano:
+
+```bash
+/opt/OpenCode/ai.opencode --ozone-platform=wayland --disable-gpu-compositing
+```
+
 #### 6.4 REA, mcp-proxy y el skill
 
 ```bash
@@ -784,6 +807,15 @@ command -v qtxdg-mat    # debe imprimir /usr/bin/qtxdg-mat
 Como workaround, `gio open https://github.com/login/oauth/authorize` sí funciona porque
 no pasa por xdg-utils.
 
+**En LXQt Wayland, Desktop Plus sufre el mismo aborto de Chromium que OpenCode.** `run.py`
+escribe `~/.local/bin/recomp-start-desktop-plus` y la entrada del menú con
+`--ozone-platform=wayland --disable-gpu-compositing`, así que abrirlo desde el menú funciona
+sin XWayland. A mano:
+
+```bash
+desktop-plus --ozone-platform=wayland --disable-gpu-compositing
+```
+
 #### 6.10 Navegador: ungoogled-chromium + OpenCode Browse
 
 **OpenCode Browse no es OpenCode Desktop.** OpenCode Desktop es el agente; Browse es un MCP
@@ -825,6 +857,17 @@ browse install -a opencode --no-open --no-wait --no-modify-path
 Si la extensión ya está pareada, `run.py` no vuelve a pedir el código: detecta el estado
 `paired-offline`, avisa que abras Chromium para que reconecte y sigue. Si todavía no está
 pareada, pregunta si querés cargarla y parearla ahora; si respondés que no, omite el paso.
+
+**En LXQt Wayland, el navegador también necesita el flag.** Sin él, ungoogled-chromium muere
+con el mismo error de `dmabuf` que OpenCode. `run.py` reescribe
+`~/.local/share/applications/ungoogled-chromium.desktop` (la copia del usuario tiene prioridad
+sobre la del RPM) para que el menú, el navegador predeterminado y las acciones "nueva
+ventana"/"incógnito" usen `~/.local/bin/recomp-start-chromium`, que agrega
+`--ozone-platform=wayland --disable-gpu-compositing` y conserva tu perfil. A mano:
+
+```bash
+ungoogled-chromium --ozone-platform=wayland --disable-gpu-compositing
+```
 
 Quedan dos pasos manuales porque Chromium exige UI para cargar y parear la extensión:
 
@@ -1091,6 +1134,11 @@ curl -s http://127.0.0.1:7331/healthz
 "Analizá el binario."   ← demasiado abierto: gasta contexto y no verifica nada
 ```
 
+> En LXQt Wayland, abrí OpenCode, Desktop Plus y ungoogled-chromium desde el menú (o con
+> `recomp-start-opencode`, `recomp-start-desktop-plus` y `recomp-start-chromium`). Esos
+> lanzadores mantienen Wayland nativo con `--disable-gpu-compositing` y evitan el core dump
+> de Chromium en miriway.
+
 Si la app ya estaba abierta antes de que arrancaran los servidores, OpenCode cachea el
 fallo. Corré `/reload` o cerrá y volvé a abrir la app con los servicios ya activos.
 
@@ -1121,6 +1169,8 @@ fallo. Corré `/reload` o cerrá y volvé a abrir la app con los servicios ya ac
 | dnf avisa `checksum doesn't match` en un mirror | Mirror desincronizado | Reintentá; si persiste, cambiá de mirror |
 | `run.py` queda en “Selecting a JDK” | Un repo de terceros (por ejemplo `ladybird`) pide importar una clave GPG y `dnf` espera una confirmación que el script ocultaba | Ya está corregido (`dnf info </dev/null`); si persiste, deshabilitá ese repo con `sudo dnf config-manager setopt <repo>.enabled=0` o importá su clave |
 | La GUI no abre | Falta una biblioteca del sistema | Ejecutá `/opt/OpenCode/ai.opencode` en una terminal y leé el error |
+| OpenCode, Desktop Plus o Chromium se cierran al abrir con `libwayland: ... Client requested unsupported format/modifier combination DRM_FORMAT_ABGR8888/NONE:LINEAR` | En LXQt el compositor es miriway y rechaza el buffer `dmabuf` que pide Chromium (afecta a las tres apps) | `run.py` escribe lanzadores con `--ozone-platform=wayland --disable-gpu-compositing`; usalos desde el menú o a mano. No hace falta XWayland |
+| En LXQt Wayland el menú sigue abriendo la app sin flags | La entrada de `~/.local/share/applications/` falta o el paquete la pisó | Volvé a correr `python3 run.py` (es idempotente) o lanzá `recomp-start-opencode`, `recomp-start-desktop-plus`, `recomp-start-chromium` |
 | `github` no aparece en `/mcp` | Falta el token en el keyring o no se volvió a correr `run.py` | Corré `python3 run.py` y guardá el token en GNOME Keyring |
 | `github` falla con 401 | Token inválido, vencido o sin permisos | Generá otro token fine-grained y guardalo con `python3 run.py --token-reset` + `python3 run.py` |
 | El token dice “This token does not have access to any repositories” | Se generó sin elegir Repository access | Editá el token y seleccioná Public repositories (read-only), o Only select repositories con repos |
@@ -1459,6 +1509,13 @@ curl -s http://127.0.0.1:7331/healthz
 
 # OpenClaw (paquete de Fedora instalado por run.py)
 openclaw
+
+# En LXQt Wayland: abrí estas apps desde el menú o con estos lanzadores.
+# Agregan --ozone-platform=wayland --disable-gpu-compositing (siguen en Wayland,
+# sin XWayland) y evitan el core dump de Chromium en miriway.
+~/.local/bin/recomp-start-opencode
+~/.local/bin/recomp-start-desktop-plus
+~/.local/bin/recomp-start-chromium
 
 # 4. En OpenCode: /reload y /mcp
 
