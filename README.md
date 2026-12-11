@@ -93,6 +93,11 @@ Plus (no usa MCP) y ungoogled-chromium (lo usa Browse):
 - **OpenClaw** (`openclaw`, optativo): asistente personal de IA, instalado desde los
   repositorios de Fedora. Queda disponible como comando y en el menú de aplicaciones; ve los
   mismos MCP desde `~/.openclaw/openclaw.json` y se actualiza con `dnf upgrade`.
+- **Antigravity** (`antigravity`, optativo, *nonfree*): IDE de IA de Google (`2.39.0`),
+  descargado desde Google Cloud Storage (`Antigravity.tar.gz`) tras **doble confirmación** por
+  tratarse de software privativo. Se instala en `~/.local/lib/antigravity` con symlink en
+  `~/.local/bin/antigravity` y registra `rea`, `romdev` y `github` en
+  `~/.gemini/antigravity/mcp_config.json`. Se puede activar con `--with-antigravity`.
 - **rust-anything** (`rust-anything`): CLI + servidor MCP + skill para migrar código a Rust
   pieza por pieza, verificando que el port mantenga el comportamiento del original. Se instala
   desde la última release de GitHub `erkamyaman/rust-anything`, con el tarball verificado
@@ -141,6 +146,7 @@ aislamiento: por eso la guía asume una VM.
 | **Node 22** | Runtime del sistema para REA | Repositorios de Fedora (`dnf`) | `nodejs22` / `nodejs22-npm` | Ejecuta REA |
 | **Node 24** | Runtime para romdev | Repositorios de Fedora (`dnf`) | `nodejs24` / `node-24` | romdevtools exige Node ≥ 24 |
 | **OpenClaw** (optativo) | Asistente personal de IA | Repositorios base de Fedora (`dnf`) | `/usr/bin/openclaw` + `~/.openclaw/` | Consume los MCP desde `~/.openclaw/openclaw.json` |
+| **Antigravity** (optativo, nonfree) | IDE de IA de Google (`2.39.0`) | Tarball oficial de Google (`Antigravity.tar.gz`, doble confirmación) | `~/.local/lib/antigravity` + `~/.local/bin/antigravity` | Consume `rea`, `romdev` y `github` desde `~/.gemini/antigravity/mcp_config.json` |
 | **Desktop Plus** | Cliente Git gráfico (fork de GitHub Desktop) | Repo RPM `rpm.desktop-plus.org` | `/usr/bin/desktop-plus` | Clonar, diffs, commits, push y PRs |
 | **ungoogled-chromium** | Navegador real sin servicios Google | COPR `wojnilowicz/ungoogled-chromium` (`dnf`) | `/usr/bin/ungoogled-chromium` | Sesiones y logins reales para Browse |
 | **OpenCode Browse** | CLI + extensión Chromium + MCP | `opencode.ai/browse` + ZIP dev verificado con SHA256; versión desde `anomalyco/browse` releases | `~/.local/bin/browse` y `OpenCode-Browse-<versión>` en Documentos | Navegar y automatizar el navegador real |
@@ -152,9 +158,9 @@ dice npm/uv se instala en tu `$HOME` con el gestor correspondiente; Desktop Plus
 repo RPM.
 
 REA y romdev son procesos separados y pueden convivir. OpenCode siempre ve `rea` y `romdev`;
-`github` aparece si hay token. Pi y OpenClaw comparten esos mismos MCP **solo si los instalás**.
+`github` aparece si hay token. Pi, OpenClaw y Antigravity comparten esos mismos MCP **solo si los instalás**.
 `browse` y `rust-anything` son propios de OpenCode. Cada agente guarda su registro en un archivo
-distinto (`opencode.json`, `~/.pi/agent/mcp.json` y `~/.openclaw/openclaw.json`). Desktop Plus y
+distinto (`opencode.json`, `~/.pi/agent/mcp.json`, `~/.openclaw/openclaw.json` y `~/.gemini/antigravity/mcp_config.json`). Desktop Plus y
 ungoogled-chromium son aplicaciones aparte: Desktop Plus no consume MCP y el navegador solo lo
 usa Browse.
 

@@ -85,6 +85,14 @@ OPENCODE_DESKTOP_ASSETS = {
     "aarch64": "opencode-desktop-linux-aarch64.rpm",
 }
 OPENCODE_CLI_INSTALL = "https://opencode.ai/v2/install"
+ANTIGRAVITY_VERSION = "2.39.0"
+ANTIGRAVITY_URL = (
+    "https://storage.googleapis.com/antigravity-public/antigravity-hub/"
+    "2.39.0-6460267027103744/linux-x64/Antigravity.tar.gz"
+)
+ANTIGRAVITY_DIR = Path.home() / ".local" / "lib" / "antigravity"
+ANTIGRAVITY_CONFIG_DIR = Path.home() / ".gemini" / "antigravity"
+ANTIGRAVITY_MCP_CONFIG = ANTIGRAVITY_CONFIG_DIR / "mcp_config.json"
 PI_REPO = "earendil-works/pi"
 PI_ASSETS = {
     "x86_64": "pi-linux-x64.tar.gz",
@@ -171,6 +179,7 @@ UNINSTALL_COMPONENTS = (
     "ghidra",
     "desktop-plus",
     "openclaw",
+    "antigravity",
     "nodejs24",
     "jdk",
     "services",
@@ -197,6 +206,7 @@ INSTALL_GITHUB = True
 INSTALL_OPENCODE = True
 INSTALL_PI = False
 INSTALL_OPENCLAW = False
+INSTALL_ANTIGRAVITY = False
 INSTALL_RUST_ANYTHING = True
 # install | update | uninstall | skip
 GITHUB_ACTION = "skip"
@@ -1166,6 +1176,7 @@ UNINSTALL_DESCRIPTIONS = {
     "ghidra": "remove ghidra and the davidgf/ghidra COPR repository",
     "desktop-plus": "remove desktop-plus and its RPM repository",
     "openclaw": "remove openclaw, its gateway service and leftover AppImage launchers",
+    "antigravity": "remove Antigravity, its symlink and desktop launcher",
     "nodejs24": "remove nodejs24 and nodejs24-npm",
     "jdk": "remove the OpenJDK devel package used by Ghidra",
     "services": "remove both systemd user services",
@@ -1198,6 +1209,10 @@ COMPONENT_CONFIG_PATHS = {
     "openclaw": (
         HOME / ".openclaw",
         HOME / ".config" / "openclaw",
+    ),
+    "antigravity": (
+        ANTIGRAVITY_CONFIG_DIR,
+        HOME / ".config" / "Antigravity",
     ),
     "rea": (
         HOME / ".config" / "rea",
@@ -1657,6 +1672,16 @@ def uninstall_jdk() -> None:
         warn("could not remove: " + ", ".join(packages))
 
 
+def uninstall_antigravity() -> None:
+    """Desinstala Antigravity, su enlace en ~/.local/bin y su lanzador."""
+    kill_component_processes(("antigravity",))
+    remove_tree(ANTIGRAVITY_DIR)
+    remove_file(BIN_DIR / "antigravity")
+    remove_file(DESKTOP_APPLICATIONS_DIR / "antigravity.desktop")
+    remove_file(HOME / "Desktop" / "antigravity.desktop")
+    ok("Antigravity removed")
+
+
 def uninstall_component(name: str) -> None:
     actions = {
         "opencode": uninstall_opencode,
@@ -1671,6 +1696,7 @@ def uninstall_component(name: str) -> None:
         "ghidra": uninstall_ghidra,
         "desktop-plus": uninstall_desktop_plus,
         "openclaw": uninstall_openclaw,
+        "antigravity": uninstall_antigravity,
         "nodejs24": uninstall_nodejs24,
         "jdk": uninstall_jdk,
         "services": uninstall_services,
@@ -4697,6 +4723,161 @@ def write_openclaw_mcp_config() -> None:
         warn("Some OpenClaw MCP entries could not be written")
 
 
+def installed_antigravity_version() -> str:
+    """Devuelve la versión instalada de Antigravity si existe."""
+    marker = ANTIGRAVITY_DIR / ".recomp-version"
+    if marker.is_file():
+        return marker.read_text(encoding="utf-8").strip()
+    return ""
+
+
+def write_antigravity_mcp_config() -> None:
+    """Escribe ~/.gemini/antigravity/mcp_config.json con rea, romdev y github."""
+    if not (
+        INSTALL_ANTIGRAVITY
+        or ANTIGRAVITY_DIR.is_dir()
+        or (BIN_DIR / "antigravity").is_file()
+        or have("antigravity")
+        or ANTIGRAVITY_MCP_CONFIG.parent.is_dir()
+    ):
+        return
+
+    data: dict[str, object] = {}
+    if ANTIGRAVITY_MCP_CONFIG.is_file():
+        try:
+            loaded = json.loads(ANTIGRAVITY_MCP_CONFIG.read_text(encoding="utf-8"))
+            if not isinstance(loaded, dict):
+                raise ValueError("the root is not a JSON object")
+            data = loaded
+        except Exception as exc:  # noqa: BLE001
+            backup = ANTIGRAVITY_MCP_CONFIG.with_name(
+                ANTIGRAVITY_MCP_CONFIG.name + ".bak"
+            )
+            shutil.copy2(ANTIGRAVITY_MCP_CONFIG, backup)
+            warn(f"invalid Antigravity MCP JSON, backup written to {backup} ({exc})")
+            data = {}
+
+    servers = data.get("mcpServers")
+    if not isinstance(servers, dict):
+        servers = {}
+        data["mcpServers"] = servers
+
+    servers["rea"] = {"serverUrl": MCP_REA_URL}
+    servers["romdev"] = {"serverUrl": MCP_ROMDEV_URL}
+
+    github_launcher = BIN_DIR / "recomp-start-github"
+    if GITHUB_ACTION in ("install", "update"):
+        if github_launcher.is_file() and bool(secret_lookup()):
+            servers["github"] = {
+                "command": str(github_launcher),
+                "args": [],
+            }
+        else:
+            warn("GitHub MCP launcher or token is missing; not registering it in Antigravity.")
+    elif GITHUB_ACTION == "uninstall":
+        servers.pop("github", None)
+
+    atomic_write_json(ANTIGRAVITY_MCP_CONFIG, data)
+    ok(f"Antigravity MCP config: {ANTIGRAVITY_MCP_CONFIG}")
+
+
+def install_antigravity() -> None:
+    """Descarga e instala Antigravity (nonfree) tras doble confirmación."""
+    if not INSTALL_ANTIGRAVITY:
+        dim("Antigravity skipped (optional; use --with-antigravity or select it in the menu).")
+        return
+
+    if ARCH != "x86_64":
+        warn(f"Antigravity tarball is only available for x86_64 (detected: {ARCH})")
+        return
+
+    installed = installed_antigravity_version()
+    if installed == ANTIGRAVITY_VERSION and not REINSTALL and (BIN_DIR / "antigravity").is_file():
+        ok(f"Antigravity {installed} is up to date")
+        return
+
+    if not confirm(
+        "Antigravity is proprietary (nonfree) software from Google. Download and install it?",
+        default="n",
+    ):
+        dim("Antigravity installation cancelled (nonfree confirmation declined).")
+        return
+    if not confirm(
+        "Are you sure you want to download and install nonfree software (Antigravity)?",
+        default="n",
+    ):
+        dim("Antigravity installation cancelled (second nonfree confirmation declined).")
+        return
+
+    log(f"Installing Antigravity {ANTIGRAVITY_VERSION}")
+    with tempfile.TemporaryDirectory(prefix="recomp-antigravity-") as tmp_name:
+        tmp = Path(tmp_name)
+        tarball = tmp / "Antigravity.tar.gz"
+        try:
+            download(ANTIGRAVITY_URL, tarball, timeout=600)
+        except Exception as exc:  # noqa: BLE001
+            err(f"Antigravity download failed: {exc}")
+            warn("Nothing was installed; keeping any previous version")
+            return
+
+        extract_dir = tmp / "extract"
+        try:
+            with tarfile.open(tarball, "r:gz") as archive:
+                try:
+                    archive.extractall(extract_dir, filter="data")
+                except TypeError:  # Python < 3.12
+                    archive.extractall(extract_dir)
+        except (OSError, tarfile.TarError) as exc:
+            warn(f"Could not extract Antigravity: {exc}")
+            return
+
+        entries = list(extract_dir.iterdir())
+        source = entries[0] if len(entries) == 1 and entries[0].is_dir() else extract_dir
+        binary = source / "antigravity"
+        if not binary.is_file():
+            binary = source / "bin" / "antigravity"
+        if not binary.is_file():
+            warn("Antigravity tarball has no `antigravity` executable; nothing was installed")
+            return
+
+        kill_component_processes(("antigravity",))
+        staging = ANTIGRAVITY_DIR.parent / "antigravity.new"
+        remove_tree(staging)
+        try:
+            ANTIGRAVITY_DIR.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(source, staging)
+            (staging / ".recomp-version").write_text(
+                ANTIGRAVITY_VERSION + "\n", encoding="utf-8"
+            )
+            remove_tree(ANTIGRAVITY_DIR)
+            staging.rename(ANTIGRAVITY_DIR)
+            BIN_DIR.mkdir(parents=True, exist_ok=True)
+            remove_file(BIN_DIR / "antigravity")
+            rel_bin = binary.relative_to(source)
+            (BIN_DIR / "antigravity").symlink_to(ANTIGRAVITY_DIR / rel_bin)
+            DESKTOP_APPLICATIONS_DIR.mkdir(parents=True, exist_ok=True)
+            desktop_entry = (
+                "[Desktop Entry]\n"
+                "Type=Application\n"
+                "Name=Antigravity\n"
+                f"Exec={BIN_DIR / 'antigravity'} %U\n"
+                "Terminal=false\n"
+                "Categories=Development;IDE;\n"
+            )
+            desktop_file = DESKTOP_APPLICATIONS_DIR / "antigravity.desktop"
+            write_file(desktop_file, desktop_entry)
+            desktop_dir = HOME / "Desktop"
+            if desktop_dir.is_dir():
+                user_desktop_file = desktop_dir / "antigravity.desktop"
+                write_file(user_desktop_file, desktop_entry)
+                user_desktop_file.chmod(0o755)
+        except OSError as exc:
+            warn(f"Could not install Antigravity: {exc}")
+            return
+
+    ok(f"Antigravity {ANTIGRAVITY_VERSION} installed")
+
+
 def install_openclaw() -> None:
     """Instala OpenClaw desde los repositorios de Fedora (paquete `openclaw`)."""
     if not INSTALL_OPENCLAW:
@@ -4889,6 +5070,12 @@ def install_workstation() -> None:
             install_openclaw()
     else:
         dim("OpenClaw skipped (optional; use --with-openclaw or select it in the menu).")
+
+    if INSTALL_ANTIGRAVITY:
+        with progress("Antigravity", version=installed_antigravity_version):
+            install_antigravity()
+    else:
+        dim("Antigravity skipped (optional; use --with-antigravity or select it in the menu).")
     if INSTALL_PI:
         with progress("Pi", version=installed_pi_version):
             install_pi()
@@ -5233,6 +5420,7 @@ def install_workstation() -> None:
 
         write_pi_mcp_config()
         write_openclaw_mcp_config()
+        write_antigravity_mcp_config()
         activate_openclaw_control_ui()
 
         log("Writing launchers")
@@ -5400,6 +5588,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="also install the optional OpenClaw assistant from Fedora",
     )
     parser.add_argument(
+        "--with-antigravity",
+        action="store_true",
+        help="also install the optional Antigravity IDE (nonfree)",
+    )
+    parser.add_argument(
         "--no-opencode",
         action="store_true",
         help="do not install OpenCode Desktop (interactive runs ask instead)",
@@ -5413,6 +5606,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--no-openclaw",
         action="store_true",
         help="do not preselect OpenClaw (off by default; the interactive menu can still choose it)",
+    )
+    parser.add_argument(
+        "--no-antigravity",
+        action="store_true",
+        help="do not preselect Antigravity (off by default; the interactive menu can still choose it)",
     )
     parser.add_argument(
         "--no-rust-anything",
@@ -5432,6 +5630,7 @@ APP_CHOICES = {
     "opencode": "OpenCode Desktop (GUI agent)",
     "pi": "Pi coding agent (CLI, optional)",
     "openclaw": "OpenClaw personal assistant (optional)",
+    "antigravity": "Antigravity IDE (nonfree, optional)",
     "rust-anything": "Rust migration harness (MCP + skill)",
 }
 
@@ -5443,6 +5642,7 @@ def selected_apps() -> list[str]:
             ("opencode", INSTALL_OPENCODE),
             ("pi", INSTALL_PI),
             ("openclaw", INSTALL_OPENCLAW),
+            ("antigravity", INSTALL_ANTIGRAVITY),
             ("rust-anything", INSTALL_RUST_ANYTHING),
         )
         if enabled
@@ -5455,7 +5655,7 @@ def choose_apps() -> None:
     Por defecto quedan seleccionados OpenCode y rust-anything. Pi y OpenClaw
     son optativos: no se instalan si el usuario acepta el default.
     """
-    global INSTALL_OPENCODE, INSTALL_PI, INSTALL_OPENCLAW, INSTALL_RUST_ANYTHING
+    global INSTALL_OPENCODE, INSTALL_PI, INSTALL_OPENCLAW, INSTALL_ANTIGRAVITY, INSTALL_RUST_ANYTHING
 
     if ASSUME_YES or not sys.stdin.isatty():
         return
@@ -5464,6 +5664,7 @@ def choose_apps() -> None:
         "opencode": INSTALL_OPENCODE,
         "pi": INSTALL_PI,
         "openclaw": INSTALL_OPENCLAW,
+        "antigravity": INSTALL_ANTIGRAVITY,
         "rust-anything": INSTALL_RUST_ANYTHING,
     }
     default_names = [name for name in APP_CHOICES if enabled[name]]
@@ -5521,6 +5722,7 @@ def choose_apps() -> None:
     INSTALL_OPENCODE = "opencode" in chosen
     INSTALL_PI = "pi" in chosen
     INSTALL_OPENCLAW = "openclaw" in chosen
+    INSTALL_ANTIGRAVITY = "antigravity" in chosen
     INSTALL_RUST_ANYTHING = "rust-anything" in chosen
     dim("Selected: " + (", ".join(selected_apps()) or "none"))
 
@@ -5677,7 +5879,7 @@ def main(argv: list[str] | None = None) -> int:
     global REINSTALL, CHECK_ONLY
     global _TEE
     global TOKEN_RESET, INSTALL_GITHUB, WITH_CLI, ARCH, LOG_FILE
-    global INSTALL_OPENCODE, INSTALL_PI, INSTALL_OPENCLAW, INSTALL_RUST_ANYTHING
+    global INSTALL_OPENCODE, INSTALL_PI, INSTALL_OPENCLAW, INSTALL_ANTIGRAVITY, INSTALL_RUST_ANYTHING
 
     if sys.version_info < (3, 10):
         print("recomp-guide requires Python 3.10 or newer.", file=sys.stderr)
@@ -5707,12 +5909,16 @@ def main(argv: list[str] | None = None) -> int:
     # pidan explícitamente con --with-pi / --with-openclaw.
     installed_pi = (BIN_DIR / "pi").is_file() or have("pi")
     installed_openclaw = have("openclaw")
+    installed_antigravity = (BIN_DIR / "antigravity").is_file() or have("antigravity")
     INSTALL_PI = (
         args.with_pi or ((UPDATE_MODE or REINSTALL) and installed_pi)
     ) and not args.no_pi
     INSTALL_OPENCLAW = (
         args.with_openclaw or ((UPDATE_MODE or REINSTALL) and installed_openclaw)
     ) and not args.no_openclaw
+    INSTALL_ANTIGRAVITY = (
+        args.with_antigravity or ((UPDATE_MODE or REINSTALL) and installed_antigravity)
+    ) and not args.no_antigravity
     INSTALL_RUST_ANYTHING = not args.no_rust_anything
     WITH_CLI = args.with_cli
 
