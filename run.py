@@ -195,6 +195,7 @@ REINSTALL = False
 CHECK_ONLY = False
 OPENCLAW_UNINSTALL_MODE = "all"
 PROGRESS_ACTIVE = False
+_PROGRESS_DETAIL = ""
 _PROGRESS_ERRORS: list[str] = []
 PROGRESS_DEPTH = 0
 INSTALL_SERVICES = True
@@ -419,7 +420,7 @@ def progress(
         index = 0
         while not stop.wait(0.1):
             sys.stdout.write(
-                f"\r\033[2K{frames[index % len(frames)]} {verb} {label}..."
+                f"\r\033[2K{frames[index % len(frames)]} {verb} {label}...{_PROGRESS_DETAIL}"
             )
             sys.stdout.flush()
             index += 1
@@ -795,6 +796,7 @@ def download(
     expected_sha256: str = "",
 ) -> None:
     """Descarga un archivo; si se da un SHA256, lo verifica mientras baja."""
+    global _PROGRESS_DETAIL
     last_error: Exception | None = None
     for attempt in range(1, retries + 1):
         try:
@@ -803,13 +805,30 @@ def download(
             )
             digest = hashlib.sha256()
             with urllib.request.urlopen(request, timeout=timeout) as response:
+                total_header = response.headers.get("Content-Length")
+                total = int(total_header) if total_header and total_header.isdigit() else 0
+                downloaded = 0
+                _PROGRESS_DETAIL = " 0%" if total > 0 else " 0 MB"
                 with destination.open("wb") as handle:
                     while True:
-                        chunk = response.read(1024 * 1024)
+                        chunk = response.read(64 * 1024)
                         if not chunk:
                             break
                         handle.write(chunk)
                         digest.update(chunk)
+                        downloaded += len(chunk)
+                        if total > 0:
+                            pct = min(100, downloaded * 100 // total)
+                            _PROGRESS_DETAIL = f" {pct}%"
+                        else:
+                            _PROGRESS_DETAIL = f" {downloaded // (1024 * 1024)} MB"
+                        if VERBOSE and _TTY:
+                            sys.stdout.write(f"\r\033[2K  downloading...{_PROGRESS_DETAIL}")
+                            sys.stdout.flush()
+            if VERBOSE and _TTY:
+                sys.stdout.write("\n")
+                sys.stdout.flush()
+            _PROGRESS_DETAIL = ""
             actual = digest.hexdigest()
             if expected_sha256 and actual.lower() != expected_sha256.lower():
                 raise RuntimeError(
@@ -1176,7 +1195,7 @@ UNINSTALL_DESCRIPTIONS = {
     "ghidra": "remove ghidra and the davidgf/ghidra COPR repository",
     "desktop-plus": "remove desktop-plus and its RPM repository",
     "openclaw": "remove openclaw, its gateway service and leftover AppImage launchers",
-    "antigravity": "remove Antigravity, its symlink and desktop launcher",
+    "antigravity": "elimina Antigravity, su enlace simbólico y sus lanzadores",
     "nodejs24": "remove nodejs24 and nodejs24-npm",
     "jdk": "remove the OpenJDK devel package used by Ghidra",
     "services": "remove both systemd user services",
@@ -1679,7 +1698,7 @@ def uninstall_antigravity() -> None:
     remove_file(BIN_DIR / "antigravity")
     remove_file(DESKTOP_APPLICATIONS_DIR / "antigravity.desktop")
     remove_file(HOME / "Desktop" / "antigravity.desktop")
-    ok("Antigravity removed")
+    ok("Antigravity eliminado")
 
 
 def uninstall_component(name: str) -> None:
@@ -4773,51 +4792,58 @@ def write_antigravity_mcp_config() -> None:
                 "args": [],
             }
         else:
-            warn("GitHub MCP launcher or token is missing; not registering it in Antigravity.")
+            warn("Falta el lanzador o token de GitHub MCP; no se registra en Antigravity.")
     elif GITHUB_ACTION == "uninstall":
         servers.pop("github", None)
 
     atomic_write_json(ANTIGRAVITY_MCP_CONFIG, data)
-    ok(f"Antigravity MCP config: {ANTIGRAVITY_MCP_CONFIG}")
+    ok(f"Configuración MCP de Antigravity: {ANTIGRAVITY_MCP_CONFIG}")
+
+
+def confirm_antigravity_nonfree() -> bool:
+    """Pide doble confirmación antes de descargar e instalar software nonfree."""
+    installed = installed_antigravity_version()
+    if installed == ANTIGRAVITY_VERSION and not REINSTALL and (BIN_DIR / "antigravity").is_file():
+        return True
+    if not confirm(
+        "Antigravity es software privativo (nonfree) de Google. ¿Querés descargarlo e instalarlo?",
+        default="n",
+    ):
+        dim("Instalación de Antigravity cancelada (confirmación nonfree rechazada).")
+        return False
+    if not confirm(
+        "¿Estás seguro de que querés descargar e instalar software nonfree (Antigravity)?",
+        default="n",
+    ):
+        dim("Instalación de Antigravity cancelada (segunda confirmación nonfree rechazada).")
+        return False
+    return True
 
 
 def install_antigravity() -> None:
-    """Descarga e instala Antigravity (nonfree) tras doble confirmación."""
+    """Descarga e instala Antigravity (nonfree)."""
     if not INSTALL_ANTIGRAVITY:
-        dim("Antigravity skipped (optional; use --with-antigravity or select it in the menu).")
+        dim("Antigravity omitido (opcional; usá --with-antigravity o seleccionalo en el menú).")
         return
 
     if ARCH != "x86_64":
-        warn(f"Antigravity tarball is only available for x86_64 (detected: {ARCH})")
+        warn(f"El tarball de Antigravity solo está disponible para x86_64 (detectado: {ARCH})")
         return
 
     installed = installed_antigravity_version()
     if installed == ANTIGRAVITY_VERSION and not REINSTALL and (BIN_DIR / "antigravity").is_file():
-        ok(f"Antigravity {installed} is up to date")
+        ok(f"Antigravity {installed} ya está actualizado")
         return
 
-    if not confirm(
-        "Antigravity is proprietary (nonfree) software from Google. Download and install it?",
-        default="n",
-    ):
-        dim("Antigravity installation cancelled (nonfree confirmation declined).")
-        return
-    if not confirm(
-        "Are you sure you want to download and install nonfree software (Antigravity)?",
-        default="n",
-    ):
-        dim("Antigravity installation cancelled (second nonfree confirmation declined).")
-        return
-
-    log(f"Installing Antigravity {ANTIGRAVITY_VERSION}")
+    log(f"Instalando Antigravity {ANTIGRAVITY_VERSION}")
     with tempfile.TemporaryDirectory(prefix="recomp-antigravity-") as tmp_name:
         tmp = Path(tmp_name)
         tarball = tmp / "Antigravity.tar.gz"
         try:
             download(ANTIGRAVITY_URL, tarball, timeout=600)
         except Exception as exc:  # noqa: BLE001
-            err(f"Antigravity download failed: {exc}")
-            warn("Nothing was installed; keeping any previous version")
+            err(f"Falló la descarga de Antigravity: {exc}")
+            warn("No se instaló nada; se mantiene la versión anterior")
             return
 
         extract_dir = tmp / "extract"
@@ -4828,7 +4854,7 @@ def install_antigravity() -> None:
                 except TypeError:  # Python < 3.12
                     archive.extractall(extract_dir)
         except (OSError, tarfile.TarError) as exc:
-            warn(f"Could not extract Antigravity: {exc}")
+            warn(f"No se pudo extraer Antigravity: {exc}")
             return
 
         entries = list(extract_dir.iterdir())
@@ -4837,7 +4863,7 @@ def install_antigravity() -> None:
         if not binary.is_file():
             binary = source / "bin" / "antigravity"
         if not binary.is_file():
-            warn("Antigravity tarball has no `antigravity` executable; nothing was installed")
+            warn("El tarball de Antigravity no tiene ejecutable `antigravity`; no se instaló nada")
             return
 
         kill_component_processes(("antigravity",))
@@ -5072,8 +5098,9 @@ def install_workstation() -> None:
         dim("OpenClaw skipped (optional; use --with-openclaw or select it in the menu).")
 
     if INSTALL_ANTIGRAVITY:
-        with progress("Antigravity", version=installed_antigravity_version):
-            install_antigravity()
+        if confirm_antigravity_nonfree():
+            with progress("Antigravity", version=installed_antigravity_version):
+                install_antigravity()
     else:
         dim("Antigravity skipped (optional; use --with-antigravity or select it in the menu).")
     if INSTALL_PI:
