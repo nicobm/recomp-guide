@@ -5338,6 +5338,21 @@ def install_workstation() -> None:
     elif not INSTALL_OPENCODE:
         dim("REA skill for OpenCode skipped (OpenCode not selected).")
 
+    if rea_bin.is_file():
+        with progress("REA Antigravity MCP"):
+            log("Configuring REA MCP and skill for Antigravity")
+            if (
+                run(
+                    [str(rea_bin), "setup", "--client", "antigravity", "--yes"],
+                    check=False,
+                ).returncode
+                != 0
+            ):
+                warn(
+                    "Could not configure REA for Antigravity; run: "
+                    "rea setup --client antigravity --yes"
+                )
+
     with progress("romdev", version=installed_romdev_version):
         log("Installing romdevtools")
         romdev_package = NPM_GLOBAL / "lib" / "node_modules" / "romdevtools"
